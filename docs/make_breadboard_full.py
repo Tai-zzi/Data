@@ -142,21 +142,29 @@ for i, lab in enumerate(CJ):
     ax.text(8 + i, 2.7, lab, ha="center", va="center", fontsize=10, color="white", weight="bold", zorder=6)
 ax.text(13.5, 7.4, "CJMCU-1292 (ADS1292R) · 3.5mm 잭 = 이어클립 (뇌파 측정)", ha="center", fontsize=14, weight="bold",
         color="#7b1fa2", bbox=dict(fc="white", ec="none", pad=0.3), zorder=9)
-for k, (lab, er, cr) in enumerate([("GPIO17 → PWDN", 13, 9), ("GPIO16 → START", 14, 10), ("GPIO15 → DRDY", 15, 11),
-                                   ("GPIO7 → CS", 16, 12), ("GPIO6 → MISO", 17, 14), ("GPIO5 → MOSI", 18, 13),
-                                   ("GPIO4 → SCK", 19, 15)]):
-    yy = -1.3 - 0.0
-    ax.plot([er, er, cr, cr], [H("BB1", "H", er)[1], -3.4 + 0.0 * k, -1.2 - 0.0 * k, 0.0], color=GREEN, lw=2.2,
-            ls=(0, (4, 3)), zorder=6)
-ax.text(38.0, -2.5, "AFE (CJMCU-1292) = 지금 꽂혀 있는 배선 그대로 (변경 없음)\n"
-        "점선 = 기존 점퍼선 (GPIO4→SCK · 5→MOSI · 6→MISO · 7→CS · 15→DRDY · 16→START · 17→PWDN, VDD→3V3, GND→GND)",
-        ha="center", va="center", fontsize=14, weight="bold", color=GREEN, zorder=9,
-        bbox=dict(boxstyle="round,pad=0.5", fc=FILL[GREEN], ec=GREEN, lw=2))
+# AFE 점퍼선: ESP32 쪽은 같은 행의 G칸, CJMCU 쪽은 같은 행의 C칸(전원은 D칸)
+AFE = [("GPIO17", 13, "PWDN/RESET", 9, "#6d4c41"), ("GPIO16", 14, "START", 10, "#d81b60"),
+       ("GPIO15", 15, "DRDY", 11, "#546e7a"), ("GPIO7", 16, "CS", 12, "#9e9d24"),
+       ("GPIO5", 18, "MOSI", 13, "#00838f"), ("GPIO6", 17, "MISO", 14, "#ff6f00"),
+       ("GPIO4", 19, "SCK", 15, "#2e7d32")]
+for gp, er, cp, cr, col in AFE:
+    jumper([H("BB1", "G", er), H("BB1", "C", cr)], col)
+jumper([H("BB1", "G", 22), (22, -3.5), (8.3, -3.5), (8.3, -3.0), H("BB1", "D", 8)], RED)
+jumper([H("BB1", "G", 1), (1, -3.75), (19.3, -3.75), (19.3, -3.0), H("BB1", "D", 19)], BLUE)
+for x in (16, 17, 18):                                   # CJMCU GPIO1 · GPIO2 · CLK = 연결 안 함
+    ax.text(x, -1.0, "X", ha="center", va="center", fontsize=13, color="#9e9e9e", weight="bold", zorder=9)
+rows = [("AFE (CJMCU-1292) 점퍼선 — CJMCU 핀은 BB1 A열 8~19행", "#7b1fa2")]
+rows += [(f"점퍼선: ESP32 {gp} (G/{er})  →  {cp} (C/{cr})", col) for gp, er, cp, cr, col in AFE]
+rows += [("점퍼선: ESP32 3V3 (G/22)  →  VDD (D/8)", RED), ("점퍼선: ESP32 GND (G/1)  →  GND (D/19)", BLUE),
+         ("GPIO1 · GPIO2 · CLK (16~18행) = 연결 안 함", "#757575")]
+ax.add_patch(FancyBboxPatch((24.6, -4.45), 19.0, 4.75, boxstyle="round,pad=0.15", fc="white", ec="#7b1fa2", lw=2.5, zorder=8))
+for i, (t, col) in enumerate(rows):
+    ax.text(25.0, -0.05 - 0.43 * i, t, fontsize=11.5 if i else 12.5, color=col, weight="bold", va="center", zorder=9)
 if AFE_CAP:
     part(H("BB1", "C", 8), H("BB1", "C", 6), RED, "100nF", fs=10.5)
     jumper([H("BB1", "D", 6), (5.6, -3.0), (5.6, 1.6), R("BB1", "top", "-", 5)], BLUE, "6행 → - 레일(GND)", at=(4.0, -1.7),
            fs=10.5)
-    ax.text(21.5, 7.6, "선택(AFE 잡음 줄이기): 100nF 한쪽 다리 = C/8 (CJMCU VDD와 같은 8행),\n다른 쪽 다리 = C/6 (빈 6행), 6행 → 점퍼선 → GND. "
+    ax.text(21.5, 7.6, "선택(AFE 잡음 줄이기): 100nF 한쪽 다리 = C/8 (CJMCU VDD와 같은 8행, VDD 점퍼선은 D/8),\n다른 쪽 다리 = C/6 (빈 6행), D/6 → 점퍼선 → GND. "
             "칩 옆에 가까울수록 좋음. 모듈에 이미 있으면 생략 가능", fontsize=11.5, color=RED, weight="bold", zorder=9,
             bbox=dict(fc="white", ec=RED, pad=0.3))
 
@@ -290,7 +298,7 @@ for col, t in ((GREEN, "설계됨 (그대로 유지)"), (ORANGE, "수정 (부품
     lx += 14
 NOTES = [
     (GREEN, "빵판 규칙: 같은 행 번호의 A~E 다섯 칸끼리, F~J 다섯 칸끼리 안에서 이어져 있음. 레일은 30행과 33행 사이가 끊겨 있어 '레일 잇기' 점퍼선이 필요"),
-    (GREEN, "그대로: AFE(CJMCU) 배선 전체, 마이크(길게 늘어뜨린 선, GND·L/R은 ESP32 GND 핀에 직접), BB3 자극 회로 v2 배치.  번호: ① I/33 ESP32 GND  ② H/33 100nF 제거  ③ A/30 ESP32 5V  ④ D/30 100nF→GND  ⑤ C/33 10k→GND  ⑥ I/48→GND"),
+    (GREEN, "AFE(CJMCU): 핀 연결은 기존과 같고(그림 위 표) 꽂는 칸을 명시함. 그대로: 마이크(길게 늘어뜨린 선, GND·L/R은 ESP32 GND 핀에 직접), BB3 자극 회로 v2 배치.  번호: ① I/33 ESP32 GND  ② H/33 100nF 제거  ③ A/30 ESP32 5V  ④ D/30 100nF→GND  ⑤ C/33 10k→GND  ⑥ I/48→GND"),
     (ORANGE, "직렬 저항(R2 11k): 두 저항을 한 구멍에 겹쳐 꽂지 않음. 빈 행(28행)을 중간 연결점으로 써서 10k는 G/30→G/28, 1k는 F/28→G/31. 28행에는 다른 부품을 꽂지 않음"),
     (RED, "분압기(GPIO8): 44행 → 점퍼선 → H/52 → 10k → 56행(중간점 M) → 10k → 60행 → 점퍼선 → GND.  M에서 점퍼선으로 GPIO8. 전압이 절반이 되고 펌웨어가 2배로 계산"),
     (BLUE, "확인 필요: Rf 값(1k 권장).  ESP32 핀 순서는 손 그림 기준(윗줄 BB1 I열 = GND·5V·14…3V3, 아랫줄 BB2 F열 = GND·GND·19…TX·GND) → 실제와 다르면 알려 줄 것"),
