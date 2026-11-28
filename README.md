@@ -92,7 +92,6 @@ flowchart LR
   subgraph BODY["사람 (센서만 닿음)"]
     E1["관자놀이 패치<br/>IN1P"]
     E2["이어클립<br/>IN1N"]
-    E3["귀 뒤 기준전극<br/>RLDOUT"]
     SND["코골이 소리"]
   end
 
@@ -100,12 +99,13 @@ flowchart LR
     ADS["ADS1292R (CJMCU-1292)<br/>1 kSPS · 24bit · 게인 6<br/>SPI: SCK4 MOSI5 MISO6 CS7<br/>DRDY15 START16 PWDN17"]
     MIC["INMP441 마이크<br/>16 kHz I2S<br/>SCK40 WS41 SD39"]
     MCU["ESP32-S3<br/>firmware/cogoaltis_fw2<br/>50 ms마다 패킷 (CRC16)"]
-    DAC["MCP4725 DAC<br/>I2C 0x60 · SDA2 SCL1"]
-    HOW["전류원 (Howland)<br/>op-amp + Rs 1k"]
+    BIAS["바이어스 저항<br/>1 MΩ x5 직렬 (약 5 MΩ)<br/>IN1P→RLDOUT, IN1N→RLDOUT"]
+    DAC["MCP4725 DAC<br/>I2C 0x60 · SDA2 SCL1<br/>VOUT 모니터 → GPIO14"]
+    RSER["직렬 저항 1k<br/>(전류 제한)"]
     DUM["더미 저항<br/>1k / 4.7k / 10k"]
   end
 
-  ISO["USB 아이솔레이터"]
+  ISO["노트북 배터리 전원<br/>(충전기 뽑기)<br/>+ USB 아이솔레이터"]
 
   subgraph PC["노트북 (배터리 전원) · Python"]
     PKT["packet.py<br/>serial_source.py<br/>패킷 해석 · 유실 보정"]
@@ -119,7 +119,7 @@ flowchart LR
 
   E1 --> ADS
   E2 --> ADS
-  ADS -. RLD .-> E3
+  ADS -. "RLDOUT" .- BIAS
   SND --> MIC
   ADS -- SPI --> MCU
   MIC -- I2S --> MCU
@@ -130,21 +130,21 @@ flowchart LR
   SL --> GATE
   GR & SN & SL --> OUT
   GATE -- "자극 요청 마커 (기록만)" --> OUT
-  MCU -- I2C --> DAC --> HOW --> DUM
+  MCU -- I2C --> DAC --> RSER --> DUM
 
   classDef done fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
-  classDef warn fill:#ffe5d0,stroke:#d9480f,color:#7f2704
   classDef todo fill:#ffd6d6,stroke:#c92a2a,color:#7d0000
   classDef check fill:#dbe9ff,stroke:#1c7ed6,color:#0b3d91
-  class ADS,MCU,PKT,STR,OUT,MIC done
-  class GR,SN,SL,GATE,DAC check
-  class HOW warn
-  class E3,DUM,ISO todo
+  class ADS,MCU,PKT,STR,OUT,MIC,DAC done
+  class GR,SN,SL,GATE check
+  class BIAS,RSER,DUM,ISO todo
 ```
 
-색 구분: 🟢 동작 확인 · 🔵 코드는 있으나 실측 검증 전 · 🟠 부품 수정 필요 · 🔴 추가/확인 필요
+색 구분: 🟢 동작 확인 · 🔵 코드는 있으나 실측 검증 전 · 🔴 가지고 있는 부품으로 새로 꽂을 것 / 확인할 것
 
-- 자극 쪽(DAC → 전류원)은 **더미 저항에만** 연결합니다. 사람 몸으로 가는 선은 없습니다.
+- **추가 부품 없이** 가지고 있는 부품(ESP32-S3, CJMCU-1292, INMP441, MCP4725, 저항 키트 10 Ω~1 MΩ, 100 nF, 빵판)만 씁니다.
+- 자극 쪽(DAC → 직렬 저항)은 **더미 저항에만** 연결합니다. 사람 몸으로 가는 선은 없습니다.
+- TL072는 5V 단전원·0~3.3V 입력에서 동작 범위를 벗어나므로 이 시연에서는 쓰지 않습니다 (꽂혀 있어도 연결 안 함).
 - 지금 소프트웨어는 자극을 출력하지 않고 "요청 마커"만 기록합니다.
 
 ## 측정 v3: 전극 한 쌍 + 자극 요청 마커 (2026-11-21)
