@@ -24,6 +24,7 @@
 //   ARM      arm the output (only after a heartbeat)
 //   P<n>     one burst at level n (1..N_LEVEL): BURST_PULSES pulses of PULSE_ON_MS on / PULSE_OFF_MS off
 //   S        stop now + disarm
+//   D        diagnostic only (no output): is the GPIO8 divider wire connected? + idle voltages
 // Board -> PC: lines starting with "#STIM" between binary packets (the PC packet parser skips them).
 // Limits are fixed HERE (the PC cannot change them): max level, burst length, MIN_GAP_MS, MAX_PER_HOUR.
 //
@@ -299,6 +300,20 @@ void stimTask(void* arg) {
         } else {
           stimSay("#STIM REJECT ARM no_heartbeat");
         }
+      } else if (!strcmp(cmd, "D")) {                 // diagnostic: no output. Is the GPIO8 divider wire connected?
+        // internal pull-up (~45k) vs the divider (<= ~10k to GND): digital LOW = wire connected, HIGH = wire open
+        // (analogRead turns the pull-up off, so this must be a digital read)
+        pinMode(PIN_MON_LOAD, INPUT_PULLUP);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        int lv = digitalRead(PIN_MON_LOAD);
+        pinMode(PIN_MON_LOAD, INPUT_PULLDOWN);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        int lvd = digitalRead(PIN_MON_LOAD);
+        pinMode(PIN_MON_LOAD, INPUT);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        stimSay("#STIM DIAG gpio8 pullup=%d pulldown=%d (%s) gpio8_mV=%d gpio14_mV=%d armed=%d", lv, lvd,
+                lv == 0 ? "connected_to_divider_or_GND" : (lvd == 1 ? "held_HIGH" : "gpio8_wire_open"),
+                avgMv(PIN_MON_LOAD), avgMv(PIN_MON_VOUT), armed);
       } else if (cmd[0] == 'P') {
         int n = atoi(cmd + 1);
         int inHour = 0;
