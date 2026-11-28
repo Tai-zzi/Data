@@ -20,6 +20,7 @@ for n in ["Malgun Gothic", "AppleGothic", "NanumGothic"]:
         break
 plt.rcParams["axes.unicode_minus"] = False
 AFE_CAP = "--afe-cap" in sys.argv
+BYPASS = "--bypass" in sys.argv          # 바꾼 설계: TL072 출력 대신 MCP4725 VOUT → 1k → 더미 (가진 부품만, 더미 시연용 임시 우회)
 
 ROWS = 63
 LET = dict(A=0, B=1, C=2, D=3, E=4, F=6, G=7, H=8, I=9, J=10)      # 위에서부터 A
@@ -243,7 +244,14 @@ part(B3("I", 24), B3("I", 32), GREEN, "R3 10k")
 part(B3("H", 26), B3("H", 31), GREEN, "R1 10k")
 part(B3("G", 32), B3("G", 36), GREEN, "R4 10k")
 part(B3("I", 36), B3("I", 40), BLUE, "Rf 1k")
-part(B3("G", 40), B3("G", 44), ORANGE, "C 자리", fs=10.5)
+if BYPASS:
+    gx0, gy = B3("G", 40)
+    ax.plot([40, 44], [gy, gy], color=RED, lw=2, ls=":", zorder=6)              # 뺀 점퍼선 자리 (점선)
+    ax.plot(40, gy, "x", ms=14, mew=3, color=RED, zorder=9)
+    ax.text(38.6, gy + 0.62, "G/40–G/44 점퍼선 뺌", ha="center", fontsize=10, color=RED, weight="bold", zorder=9,
+            bbox=dict(fc="white", ec=RED, pad=0.15))
+else:
+    part(B3("G", 40), B3("G", 44), ORANGE, "C 자리", fs=10.5)
 part(B3("H", 44), B3("H", 48), GREEN, "100k")
 part(B3("J", 44), B3("J", 48), GREEN, "더미 1k")
 part(B3("B", 26), B3("B", 33), GREEN, "10k (분압)")
@@ -300,9 +308,18 @@ jumper([H("BB2", "I", 36), (35.2, -21.0), (35.2, -27.0), (24.4, -27.0), (24.4, -
        "BB2 I/36 (MCP4725 VOUT) → BB3 G/24 (R3 입력)", seg=3, frac=0.45)
 jumper([H("BB1", "H", 11), (11, -5.3), (64.2, -5.3), (64.2, -40.4), (57, -40.4), B3("I", 56)], "#1b5e20",
        "BB1 H/11 (ESP32 GPIO8) → BB3 I/56 (분압 중간점 M)", seg=2)
+if BYPASS:   # 맨 마지막 번호로 추가 (기본 설계도의 점퍼선 번호 1~41은 그대로)
+    jumper([B3("J", 24), (24, -42.2), (41.6, -42.2), (41.6, -37.4), B3("F", 42)], "#c2185b",
+           "[바꾼 설계] BB3 J/24 (MCP4725 VOUT 행) → BB3 F/42 (빈 42행)", seg=1, frac=0.3)
+    part(B3("G", 42), B3("G", 44), RED, "1k", fs=10.5)
+    ax.text(46.0, -36.0, "[바꾼 설계] TL072 우회 (가진 부품만, 더미 시연용 임시)\n"
+            "① G/40–G/44 점퍼선 뺌  ② 점퍼선 J/24 → F/42  ③ 1k G/42 → G/44\n"
+            "VOUT → 24행 → 42행 → 1k → 44행 → 더미 1k → GND · 5단계 약 1.7 mA",
+            ha="left", va="center", fontsize=11.5, color="#c2185b", weight="bold", zorder=10,
+            bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="#c2185b", lw=2))
 
 # ---------------- 제목 · 범례 · 설명 · 점퍼선 표 ----------------
-title = "전체 빵판 배치도" + ("  [AFE 전원 100nF 추가판]" if AFE_CAP else "")
+title = "전체 빵판 배치도" + ("  [AFE 전원 100nF 추가판]" if AFE_CAP else "") + ("  [바꾼 설계: TL072 우회]" if BYPASS else "")
 ax.text(-5.5, 11.0, title + "  (README 배선도 v2 + 손 그림 기준 · 위 BB1 · 가운데 BB2 · 아래 BB3 · 열 A~J(위부터) · 행 1~63 · 레일 위 - / 아래 +)",
         fontsize=22, weight="bold")
 lx = -5.5
@@ -319,6 +336,9 @@ NOTES = [
     (BLUE, "확인 필요: Rf 값(1k 권장), 마이크 VDD 연결 위치.  ESP32 핀 순서는 손 그림 기준(윗줄 BB1 I열 = GND·5V·14…3V3, 아랫줄 BB2 F열 = GND·GND·19…TX·GND)"),
     (RED, "출력: J/44·J/48에는 더미 저항만. 전극/사람 몸 연결 금지.  ESP32 5V는 A/30(TL072 8번)에만.  측정할 때 노트북 충전기 뽑고 USB 아이솔레이터 사용"),
 ]
+if BYPASS:
+    NOTES[-1] = (RED, "바꾼 설계: TL072가 5V에서 출력 0(새 칩도 같음) → MCP4725 VOUT을 1k 거쳐 더미에 직접. TL072 회로는 꽂아 둠. "
+                      "직류 차단·전류 일정 회로가 없으므로 J/44·J/48에는 더미 저항만")
 for i, (col, t) in enumerate(NOTES):
     ax.plot(-5.0, -52.0 - 1.3 * i, "o", ms=14, color=col)
     ax.text(-4.3, -52.0 - 1.3 * i, t, fontsize=14.5, va="center", color=col if col != GREEN else "#1b5e20")
@@ -328,7 +348,7 @@ for k, (n, desc, col) in enumerate(JLIST):
     cx, cy = (-5.0 if k < per else 31.0), -61.9 - 0.95 * (k % per)
     ax.text(cx, cy, f"점퍼선 {n:>2}:  {desc}", fontsize=12.5, color=col, weight="bold", va="center")
 
-name = "breadboard_full_afecap.png" if AFE_CAP else "breadboard_full.png"
+name = "breadboard_bypass.png" if BYPASS else ("breadboard_full_afecap.png" if AFE_CAP else "breadboard_full.png")
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "images", name)
 fig.savefig(out, dpi=100, bbox_inches="tight", facecolor="white")
 print("저장:", out, "| 점퍼선", len(JLIST), "개")
