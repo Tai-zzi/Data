@@ -51,13 +51,14 @@ def hms(sec):
 
 class Stats:
     """감지된 사건 목록과 events.csv 기록."""
-    def __init__(self, out, marker=None, sat_fn=None, dummy_level=0):
+    def __init__(self, out, marker=None, sat_fn=None, dummy_level=0, beep_mode=False):
         self.t0 = time.time()
         self.grind, self.snore, self.apnea = [], [], []
         self.g_idx = self.s_idx = self.o_idx = 0
         self.marker = marker
         self.sat_fn = sat_fn or (lambda: False)     # 턱 EMG 원본 포화 여부 (serial_source.SerialSource.saturated)
         self.dummy_level = dummy_level              # 0 = 기록만, 1~5 = 더미 저항 시연
+        self.beep_mode = beep_mode                  # True = 소리 피드백
         self.pulses = []                            # 보드가 확인한 더미 펄스: (t, 단계, 펄스 수, DAC mV, 더미 mV, mA)
         self.prev_snore_end = None
         self.f = open(os.path.join(out, "events.csv"), "w", newline="", encoding="utf-8-sig")
@@ -78,10 +79,15 @@ class Stats:
                 continue
             sat = self.sat_fn()
             if self.marker.request(t, proc.current_stage(), quality_ok=not sat, info={"이갈이_시작": hms(g0)}):
-                kind = (f"더미 저항 펄스 요청 P{self.dummy_level}" if self.dummy_level else "자극 요청 마커(실제 출력 없음)")
+                if self.dummy_level:
+                    kind = f"더미 저항 펄스 요청 P{self.dummy_level}"
+                elif self.beep_mode:
+                    kind = "소리 피드백(삐)"
+                else:
+                    kind = "자극 요청 마커(실제 출력 없음)"
                 self.add(kind, t, t, f"수면 {STAGE_LABEL.get(proc.current_stage(), '판정 전')}")
-            elif self.dummy_level:
-                print(f"[{hms(t)}] 이갈이 확정, 펄스 보류: {self.marker.last_reason()}", flush=True)
+            elif self.dummy_level or self.beep_mode:
+                print(f"[{hms(t)}] 이갈이 확정, 보류: {self.marker.last_reason()}", flush=True)
         while self.g_idx < len(proc.grind_events):
             s, e = proc.grind_events[self.g_idx]
             self.g_idx += 1
@@ -310,6 +316,8 @@ def main():
                     help="더미 저항 시연(1~5): 이갈이가 안전 조건을 통과하면 보드(firmware/stim_demo)에 펄스 요청. "
                          "출력 쪽에는 더미 저항만 연결")
     ap.add_argument("--dummy-ohm", type=float, default=1000, help="지금 꽂은 더미 저항 값(옴). 전류 계산용")
+    ap.add_argument("--beep", action="store_true",
+                    help="소리 피드백: 이갈이가 안전 조건을 통과하면 노트북 스피커로 소리를 냄 (몸에 전기 자극 없음)")
     args = ap.parse_args()
     if not args.fake and not args.port:
         raise SystemExit(__doc__)
@@ -317,6 +325,8 @@ def main():
         raise SystemExit("--dummy-stim 단계는 1~5")
     if args.dummy_stim and args.no_marker:
         raise SystemExit("--dummy-stim 은 안전 게이트(마커)를 거쳐야 하므로 --no-marker 와 같이 쓸 수 없습니다")
+    if args.beep and args.no_marker:
+        raise SystemExit("--beep 은 안전 게이트(마커)를 거쳐야 하므로 --no-marker 와 같이 쓸 수 없습니다")
     if args.dummy_stim and not args.fake:
         print("※ 더미 저항 시연: 자극 출력(MCP4725 → 1k → LED → 더미 저항)에는 사람 몸/전극이 연결되면 안 됩니다.")
         print("  몸에 붙은 전극은 ADS1292R(3.5mm 잭) 쪽에만 있어야 합니다. 노트북 충전기는 뽑고 USB 아이솔레이터를 거칩니다.")
@@ -335,6 +345,8 @@ def main():
     if args.dummy_stim:
         print(f"[설정] 더미 저항 시연: 이갈이 확정 + 안전 조건 통과 시 보드에 P{args.dummy_stim} 펄스 요청 "
               f"(더미 {args.dummy_ohm:.0f} 옴, 깨어 있는 시연이라 '각성' 보류는 끔)")
+    elif args.beep:
+        print("[설정] 소리 피드백: 이갈이 확정 + 안전 조건 통과 시 노트북 스피커로 소리 (몸에 전기 자극 없음)")
     else:
         print("[설정] 자극: 실제 출력 없음. 이갈이 확정 시 안전 조건을 통과하면 '자극 요청 마커'만 기록 (stim_requests.csv)")
     print("[안내] 처음 10초는 조용히 계세요 (평소 잡음 학습). 전극을 몸에 붙이기 전에 아이솔레이터와 노트북 배터리를 확인했나요?")
@@ -355,15 +367,21 @@ def main():
     src = SerialSource(link, logger)
     proc = StreamProcessor(capacity_hours=args.hours)
     proc.stim.t_ready = 1e18                                      # stream.py의 자극 제어(StimController)는 꺼 둠
+    beeper = None
     marker = None
     if not args.no_marker:
         from stim_marker import StimMarker
         if args.dummy_stim:
             marker = StimMarker(out, args.mark_warmup, armed=True, skip_awake=False,
                                 on_send=lambda t: link.write(f"P{args.dummy_stim}"))
+        elif args.beep:
+            from beeper import Beeper
+            beeper = Beeper()
+            marker = StimMarker(out, args.mark_warmup, armed=True, skip_awake=False,
+                                on_send=lambda t: beeper.beep())
         else:
             marker = StimMarker(out, args.mark_warmup)
-    st = Stats(out, marker, sat_fn=src.saturated, dummy_level=args.dummy_stim)
+    st = Stats(out, marker, sat_fn=src.saturated, dummy_level=args.dummy_stim, beep_mode=args.beep)
     lock, stop, state = threading.Lock(), threading.Event(), dict(done=False, first=True, last_save=time.time())
     board = dict(armed=False, last_hb=0.0, started=time.time(), warned=False)
 
