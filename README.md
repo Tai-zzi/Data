@@ -24,7 +24,9 @@
 
 자세한 현황은 [docs/STATUS.md](docs/STATUS.md), 시험 기록은 [docs/TEST_LOG.md](docs/TEST_LOG.md)를 보세요.
 
-## 배선도 v2 (현재 설계 + 고칠 부분, 2026-11-21)
+## 배선도 v2 (예전 설계, 2026-11-21) — 지금은 아래 **[전체 빵판 배치도 v3](#전체-빵판-배치도-v3-가진-부품만-2026-11-28)** 를 따름
+
+> v2의 TL072 전류원 회로는 새 op-amp가 필요해서 v3에서 뺐습니다. 기록용으로 남겨 둡니다.
 
 색 구분: 🟢 설계됨(그대로 유지) · 🟠 수정(부품/값 교체) · 🔴 추가(새로 꽂을 것) · 🔵 확인 필요(값/핀 확정) · ⚪ 선택
 
@@ -83,122 +85,118 @@
 | `stream.py` `Stimulator.set_level()` 채우기 → `SafetyGate` 경유, `--arm`일 때만 출력 | 🔴 추가 |
 | `StimController` 한도(4초·시간당 60회·5단계)를 `SafetyGate`(60초·시간당 20회) 기준으로 / `collect.py`는 자극 꺼 둠 | 🟠 수정 |
 
-## 구성
+## 전체 빵판 배치도 v3 (가진 부품만, 2026-11-28)
 
-### 시스템 설계도
+![전체 빵판 배치도 v3](docs/images/breadboard_v3.png)
 
-```mermaid
-flowchart LR
-  subgraph BODY["사람 (센서만 닿음)"]
-    E1["관자놀이 패치<br/>IN1P"]
-    E2["이어클립<br/>IN1N"]
-    SND["코골이 소리"]
-  end
+> 그림 다시 그리기: `python docs/make_breadboard_v3.py` (배치를 바꾸면 이 파일의 줄 번호만 고치면 됨)
 
-  subgraph BOARD["빵판: ESP32-S3"]
-    ADS["ADS1292R (CJMCU-1292)<br/>1 kSPS · 24bit · 게인 6<br/>SPI: SCK4 MOSI5 MISO6 CS7<br/>DRDY15 START16 PWDN17"]
-    MIC["INMP441 마이크<br/>16 kHz I2S<br/>SCK40 WS41 SD39"]
-    MCU["ESP32-S3<br/>firmware/cogoaltis_fw2<br/>50 ms마다 패킷 (CRC16)"]
-    BIAS["바이어스 저항<br/>1 MΩ x5 직렬 (약 5 MΩ)<br/>IN1P→RLDOUT, IN1N→RLDOUT"]
-    DAC["MCP4725 DAC<br/>I2C 0x60 · SDA2 SCL1<br/>VOUT 모니터 → GPIO14"]
-    RSER["직렬 저항 1k<br/>(전류 제한)"]
-    LED["LED<br/>긴 다리 → 짧은 다리"]
-    DUM["더미 저항 1k<br/>위쪽 전압 → GPIO8"]
-  end
+- 사용자 손 그림(맨 아래 '설계도')의 배치를 따름: **BB3(왼쪽, 비워 둠) · BB2(가운데, ESP32 + MCP4725 + 더미 저항) · BB1(오른쪽, CJMCU-1292)**, 각 63줄
+- **같은 줄 번호의 F~J 다섯 칸끼리, A~E 다섯 칸끼리** 연결됨. 레일(+ 빨강 / - 파랑)은 30줄과 33줄 사이가 끊겨 있음
+- 쓰는 부품: ESP32-S3-DevKitC-1, CJMCU-1292, INMP441, MCP4725, 저항 1k·330Ω, 100nF 2개, LED, 점퍼선, USB 아이솔레이터. **새 부품 없음**
+- TL072와 예전 자극 회로(Howland)는 5V에서 동작하지 않아 **뺌**. ESP32 **5V 핀은 쓰지 않음**
 
-  ISO["노트북 배터리 전원<br/>(충전기 뽑기)<br/>+ USB 아이솔레이터"]
+### 자극을 최대로 (더미 저항 전용)
 
-  subgraph PC["노트북 (배터리 전원) · Python"]
-    PKT["packet.py<br/>serial_source.py<br/>패킷 해석 · 유실 보정"]
-    STR["stream.py<br/>필터 → 판정"]
-    GR["이갈이<br/>근전도 40~450 Hz<br/>기준선 x2.5, 0.8초 이상"]
-    SN["코골이<br/>소리 60~400 Hz<br/>2~7초 간격 반복"]
-    SL["수면 단계<br/>뇌파 0.5~35 Hz<br/>30초 에폭"]
-    GATE["안전 게이트<br/>stim_marker.py<br/>유예 · 60초 간격 · 시간당 20회<br/>포화 · 각성 시 보류"]
-    OUT["collect.py<br/>실시간 그래프<br/>events.csv · summary.md<br/>원본 session/"]
-  end
-
-  E1 --> ADS
-  E2 --> ADS
-  ADS -. "RLDOUT" .- BIAS
-  SND --> MIC
-  ADS -- SPI --> MCU
-  MIC -- I2S --> MCU
-  MCU -- "USB 시리얼 921600" --> ISO --> PKT
-  PKT --> STR
-  STR --> GR & SN & SL
-  GR --> GATE
-  SL --> GATE
-  GR & SN & SL --> OUT
-  GATE -- "자극 요청 마커 (기록만)" --> OUT
-  MCU -- "I2C (firmware/stim_demo)" --> DAC --> RSER --> LED --> DUM
-  GATE -- "더미 시연: P 명령" --> MCU
-
-  classDef done fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
-  classDef todo fill:#ffd6d6,stroke:#c92a2a,color:#7d0000
-  classDef check fill:#dbe9ff,stroke:#1c7ed6,color:#0b3d91
-  class ADS,MCU,PKT,STR,OUT,MIC,DAC done
-  class GR,SN,SL,GATE check
-  class BIAS,RSER,LED,DUM todo
-  class ISO done
-```
-
-색 구분: 🟢 동작 확인 · 🔵 코드는 있으나 실측 검증 전 · 🔴 가지고 있는 부품으로 새로 꽂을 것 / 확인할 것
-
-- **추가 부품 없이** 가지고 있는 부품(ESP32-S3, CJMCU-1292, INMP441, MCP4725, 저항 키트 10 Ω~1 MΩ, 100 nF, 빵판)만 씁니다.
-- 자극 쪽(DAC → 직렬 저항)은 **더미 저항에만** 연결합니다. 사람 몸으로 가는 선은 없습니다.
-- TL072는 5V 단전원·0~3.3V 입력에서 동작 범위를 벗어나므로 이 시연에서는 쓰지 않습니다 (꽂혀 있어도 연결 안 함).
-- 기본 실행(`collect.py`)은 자극을 출력하지 않고 "요청 마커"만 기록합니다. 더미 저항 시연(`--dummy-stim`)일 때만 더미 저항에 펄스를 냅니다.
-
-### 더미 저항 시연 배선 (멀티미터 없이, 가진 부품만)
-
-이를 물면 → 이갈이 감지 → 안전 게이트 통과 → ESP32가 펄스 출력 → **LED가 5번 깜빡이고**, ESP32가 더미 저항 전압을 직접 재서 전류(mA)를 화면에 띄웁니다.
-
-**꽂기 전에: USB를 뽑아 전원을 끕니다.**
-
-① 기존 자극 회로(TL072 쪽)는 쓰지 않으니 전원을 끊습니다
-
-| 할 일 | 위치 |
+| 항목 | 값 |
 |---|---|
-| ESP32 **5V** → 자극 빵판 선을 뽑음 | 자극 빵판 A/30 (그림의 ③) |
-| MCP4725 **VOUT** 선이 G/24에 꽂혀 있으면 뽑음 | 자극 빵판 G/24 |
+| 회로 | MCP4725 VOUT → **더미 저항 1k** → GND (op-amp 없이 DAC가 직접) |
+| 최대 출력 | DAC 최대 3.3 V → 더미 1k에 **약 3.3 mA** (이전 회로 0.7 mA의 약 4.7배) |
+| 단계 (펌웨어 고정) | 1: 1.0 V · 2: 1.6 V · 3: 2.2 V · 4: 2.8 V · **5: 3.3 V(최대)** |
+| 펄스 | 100 ms 켜짐 / 100 ms 꺼짐 × 5번 = 1초. 펌웨어가 최소 10초 간격, 시간당 20회, PC 생존신호 3초 끊기면 0 V |
+| 측정 (멀티미터 대신) | GPIO8 = 더미 저항 위쪽 전압, GPIO14 = DAC 전압 → 전류 = GPIO8 전압 ÷ 1k (화면에 mA 표시) |
+| LED | 전류 경로가 아니라 **표시등**: GPIO10 → 330Ω → LED. 펄스마다 켜짐 |
 
-② 자극 빵판 **왼쪽 빈 곳(5~15번 줄, F~J 쪽)** 에 새로 꽂습니다
-(이미 뭔가 꽂혀 있으면 다른 빈 줄로 옮겨도 됩니다. **같은 번호 줄의 F~J는 서로 연결**된다는 것만 지키면 됩니다)
+※ 이 출력은 **더미 저항 시연용**입니다. 더미 저항 자리에 전극이나 사람 몸을 연결하지 않습니다.
 
-```
- 줄 번호 →   5        9        11        15
- J열     [VOUT선]          [GPIO8선]  [GND선 → − 레일]
- I열      ●──1k──●          ●──더미 1k──●
- H열               ●─LED─●
-                 (긴 다리) (짧은 다리)
- F열    [GPIO14선]
-```
+### 처음부터 조립하는 순서 (USB를 뽑은 상태에서)
 
-| 부품 / 선 | 한쪽 끝 | 다른 쪽 끝 | 비고 |
-|---|---|---|---|
-| 선: MCP4725 **VOUT** | MCP4725 모듈 VOUT 핀 | **J/5** | |
-| 선: ESP32 **GPIO14** | ESP32 14번 핀 | **F/5** | DAC 전압 모니터 (이미 VOUT에 꽂혀 있으면 그대로 둬도 됨) |
-| 저항 **1k** (갈색-검정-빨강) | **I/5** | **I/9** | 전류 제한 |
-| **LED** | 긴 다리(+) **H/9** | 짧은 다리(−, 테두리가 평평한 쪽) **H/11** | 방향이 반대면 안 켜짐. 빨간 LED가 가장 잘 켜짐 |
-| 저항 **1k** = 더미 저항 | **I/11** | **I/15** | 사람 몸 대신 |
-| 선: ESP32 **GPIO8** | ESP32 8번 핀 | **J/11** | 더미 저항 위쪽 전압 측정 (멀티미터 대신) |
-| 선: **GND** | **J/15** | 빵판 **− 레일**(ESP32 GND와 같은 레일) | |
+**1단계 · ESP32 꽂기 (BB2)**
 
-- MCP4725: VDD → **3V3**, GND → GND, SDA → **GPIO2**, SCL → **GPIO1** (11/21 측정값, 펌웨어가 자동으로 찾음)
-- 전류 = (DAC 전압 − LED 약 1.8 V) ÷ (1k + 1k). 1단계 2.0 V ≈ 0.1 mA, 5단계 3.2 V ≈ 0.7 mA. **LED를 잘 보려면 5단계**
-- 펄스: 100 ms 켜짐 / 100 ms 꺼짐 × 5번 = 1초. 펌웨어가 최소 10초 간격, 시간당 20회, 생존신호 3초 끊기면 0V를 직접 지킴
+| 무엇 | 어디 |
+|---|---|
+| ESP32 왼쪽 핀줄 (GND, GND, 19, 20 … RX, TX, GND) | **BB2 I열 1~22줄** (USB가 1번 줄 쪽) |
+| ESP32 오른쪽 핀줄 (GND, 5V, 14, 13 … RST, 3V3, 3V3) | **BB2 B열 1~22줄** |
+| 선을 꽂는 빈 칸 | 왼쪽 핀은 **J열**, 오른쪽 핀은 **A열** (같은 줄) |
 
-③ 실행 순서
+**2단계 · 전원 레일**
 
-1. Arduino IDE에서 `firmware/stim_demo` 업로드 (보드 ESP32S3 Dev Module, USB CDC On Boot = Disabled, UART 포트). **업로드할 때 전극은 몸에서 뗌**
-2. 코드 먼저 시험(장치 없이): `python collect.py --fake --minutes 3 --mark-warmup 0.5 --dummy-stim 5`
-3. 노트북 충전기 뽑기 → PC → **USB 아이솔레이터** → ESP32. 전극은 **ADS1292R(3.5mm 잭) 쪽에만** 붙임
-4. `python collect.py COM4 --dummy-stim 5 --mark-warmup 0.5 --dummy-ohm 1000` → `YES` 입력
-5. 처음 10초 가만히 → 30초 뒤 이를 2~3초 꽉 물기 → **LED 5번 깜빡임** + 화면에 `더미 저항 펄스 출력(보드 확인) ... 약 0.xx mA`
-6. 다음 펄스는 **60초 뒤**부터 (안전 게이트 최소 간격). 창을 닫으면 출력 0 + 저장
+| 선 | 한쪽 끝 | 다른 쪽 끝 |
+|---|---|---|
+| 3V3 | BB2 **A22** (3V3) | BB2 왼쪽 **+ 레일 24줄** |
+| GND | BB2 **J22** (GND) | BB2 왼쪽 **- 레일 22줄** |
+| 레일 잇기 (+) | BB2 + 레일 29줄 | BB2 + 레일 34줄 |
+| 레일 잇기 (-) | BB2 - 레일 29줄 | BB2 - 레일 34줄 |
+| 3V3 | BB2 **A21** (3V3) | BB1 오른쪽 **+ 레일 3줄** |
+| GND | BB2 **A1** (GND) | BB1 오른쪽 **- 레일 2줄** |
+| 100nF | BB1 + 레일 5줄 | BB1 - 레일 5줄 |
+| 100nF | BB2 + 레일 42줄 | BB2 - 레일 42줄 |
 
-- 화면에 `펄스 보류: 신호 품질 불량(클리핑/포화)`가 나오면 턱 EMG 입력이 포화된 것입니다(전극 접촉 확인). 이때는 펄스가 나가지 않는 것이 정상입니다.
+**3단계 · CJMCU-1292 (BB1)**: 핀 12개를 **BB1 A열 8~19줄**에 (위에서부터 VDD, PWDN/RESET, START, DRDY, CS, MOSI, MISO, SCK, GPIO1, GPIO2, CLK, GND). 몸체와 3.5mm 잭은 바깥(레일 쪽)으로
+
+| 선 | ESP32 쪽 (BB2) | CJMCU 쪽 (BB1) |
+|---|---|---|
+| GPIO17 → PWDN/RESET | A13 | D9 |
+| GPIO16 → START | A14 | D10 |
+| GPIO15 → DRDY | A15 | D11 |
+| GPIO7 → CS | A16 | D12 |
+| GPIO5 → MOSI | A18 | D13 |
+| GPIO6 → MISO | A17 | D14 |
+| GPIO4 → SCK | A19 | D15 |
+| VDD → 3V3 | BB1 C8 | BB1 + 레일 4줄 |
+| GND | BB1 C19 | BB1 - 레일 27줄 |
+| GPIO1, GPIO2, CLK (CJMCU 핀) | 연결 안 함 | |
+
+**4단계 · MCP4725 (BB2)**: 핀 6개를 **BB2 J열 36~41줄**에 (위에서부터 VOUT, A0, SDA, SCL, GND, VDD). A0는 연결 안 함
+
+| 선 | 한쪽 끝 | 다른 쪽 끝 |
+|---|---|---|
+| SDA → GPIO2 | BB2 I38 | BB2 J18 (ESP32 2번) |
+| SCL → GPIO1 | BB2 I39 | BB2 J19 (ESP32 1번) |
+| GND | BB2 I40 | BB2 - 레일 40줄 |
+| VDD → 3V3 | BB2 I41 | BB2 + 레일 41줄 |
+
+**5단계 · 자극 출력 = 더미 저항 (BB2)**
+
+| 부품 / 선 | 한쪽 끝 | 다른 쪽 끝 |
+|---|---|---|
+| 선 (VOUT) | BB2 G36 | BB2 G45 |
+| **더미 저항 1k** (갈-검-빨) | BB2 H45 | BB2 H49 |
+| 선 (GND) | BB2 J49 | BB2 - 레일 49줄 |
+| 선 GPIO14 (DAC 전압 재기) | BB2 A3 (ESP32 14번) | BB2 F36 |
+| 선 GPIO8 (더미 전압 재기) | BB2 A11 (ESP32 8번) | BB2 I45 |
+
+**6단계 · LED 표시등 (BB2)**
+
+| 부품 / 선 | 한쪽 끝 | 다른 쪽 끝 |
+|---|---|---|
+| 선 GPIO10 | BB2 A7 (ESP32 10번) | BB2 F52 |
+| 저항 330Ω (주-주-갈) | BB2 G52 | BB2 G56 |
+| **LED** | 긴 다리(+) BB2 H56 | 짧은 다리(-) BB2 H58 |
+| 선 (GND) | BB2 J58 | BB2 - 레일 58줄 |
+
+**7단계 · 마이크 INMP441 (듀폰 암-수 선으로 빼서 입 근처, 빵판에 꽂지 않음)**
+
+| 마이크 핀 | 연결 |
+|---|---|
+| SD | BB2 J14 (GPIO39) |
+| SCK | BB2 J15 (GPIO40) |
+| WS | BB2 J16 (GPIO41) |
+| VDD | BB2 + 레일 17줄 |
+| GND | BB2 - 레일 18줄 |
+| L/R | BB2 - 레일 19줄 |
+
+**8단계 · 확인하고 전원 넣기**
+1. 5V 핀(BB2 B2/A2)에 아무 선도 없는지, + 레일과 - 레일이 서로 붙지 않았는지 확인
+2. Arduino IDE에서 `firmware/stim_demo` 업로드 (ESP32S3 Dev Module, USB CDC On Boot = Disabled, UART 포트). **전극은 몸에서 뗀 상태**
+3. 장치 없이 코드 시험: `python collect.py --fake --minutes 3 --mark-warmup 0.5 --dummy-stim 5`
+4. 노트북 충전기 뽑기 → PC → **USB 아이솔레이터** → ESP32. 전극은 **CJMCU 3.5mm 잭에만**
+5. `python collect.py COM4 --dummy-stim 5 --mark-warmup 0.5 --dummy-ohm 1000` → `YES`
+6. 10초 가만히 → 30초 뒤 이를 2~3초 꽉 물기 → **LED 5번 깜빡임** + 화면에 `더미 저항 펄스 출력(보드 확인) ... 약 3.xx mA`
+7. 다음 펄스는 60초 뒤부터. 창을 닫으면 출력 0 + 저장
+
+- 화면에 `펄스 보류: 신호 품질 불량(클리핑/포화)`가 나오면 턱 EMG 입력이 포화된 것(전극 접촉 확인). 이때 펄스가 안 나가는 것이 정상
+- 바이어스 저항(포화 해결)은 전극 연결 방식(3.5mm 잭 / 뒷면 패드)을 확인한 뒤 추가 예정
 
 ## 측정 v3: 전극 한 쌍 + 자극 요청 마커 (2026-11-21)
 

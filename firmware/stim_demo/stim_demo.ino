@@ -11,9 +11,10 @@
 
 // stim_demo : cogoaltis_fw2 (ADS1292R + INMP441 streaming) + DUMMY-RESISTOR pulse output.  ** NO ELECTRODES ON THE OUTPUT **
 //
-// Output circuit (stim breadboard, see README "더미 저항 시연"):
-//   MCP4725 VOUT -> 1k series -> LED (long leg) -> LED (short leg) -> DUMMY resistor -> GND
-//   GPIO14 <- MCP4725 VOUT (monitor)      GPIO8 <- top of the dummy resistor (LED short leg)
+// Output circuit v3 (maximum with the parts on hand, see docs/images/breadboard_v3.png):
+//   MCP4725 VOUT -> DUMMY resistor 1k -> GND          (3.3 V full scale -> about 3.3 mA in the 1k dummy)
+//   GPIO14 <- MCP4725 VOUT (monitor)      GPIO8 <- top of the dummy resistor
+//   GPIO10 -> 330R -> LED -> GND           (LED is ON during every pulse; it is NOT in the current path)
 //   current in the dummy = V(GPIO8) / R_dummy   (no multimeter needed; the PC does the division)
 //
 // PC -> board text commands (one per line):
@@ -31,9 +32,10 @@
 constexpr int DAC_PIN_A = 1, DAC_PIN_B = 2;     // MCP4725 SDA/SCL (auto-detected, measured: SDA=2, SCL=1)
 constexpr int PIN_MON_VOUT = 14;                // MCP4725 VOUT monitor
 constexpr int PIN_MON_LOAD = 8;                 // top of the dummy resistor
+constexpr int PIN_LED = 10;                     // pulse indicator LED (through 330R)
 constexpr float DAC_VDD = 3.3f;
 constexpr int N_LEVEL = 5;
-constexpr float LEVEL_V[N_LEVEL + 1] = {0.0f, 2.0f, 2.3f, 2.6f, 2.9f, 3.2f};   // DAC output volts per level
+constexpr float LEVEL_V[N_LEVEL + 1] = {0.0f, 1.0f, 1.6f, 2.2f, 2.8f, 3.3f};   // DAC volts per level (5 = full scale)
 constexpr uint32_t PULSE_ON_MS = 100, PULSE_OFF_MS = 100, BURST_PULSES = 5;    // 1 s burst, LED blinks 5 times
 constexpr uint32_t MIN_GAP_MS = 10000;          // at least 10 s between bursts (firmware side)
 constexpr int MAX_PER_HOUR = 20;
@@ -310,15 +312,18 @@ void stimTask(void* arg) {
           int vout = 0, vload = 0, done = 0;
           for (uint32_t k = 0; k < BURST_PULSES && !stopNow && armed; k++) {
             if (!dacWrite(code)) break;
+            digitalWrite(PIN_LED, HIGH);
             vTaskDelay(pdMS_TO_TICKS(PULSE_ON_MS / 2));
             vout = max(vout, avgMv(PIN_MON_VOUT));              // measured in the middle of the pulse
             vload = max(vload, avgMv(PIN_MON_LOAD));
             vTaskDelay(pdMS_TO_TICKS(PULSE_ON_MS - PULSE_ON_MS / 2));
             dacWrite(0);
+            digitalWrite(PIN_LED, LOW);
             done++;
             vTaskDelay(pdMS_TO_TICKS(PULSE_OFF_MS));
           }
           dacWrite(0);
+          digitalWrite(PIN_LED, LOW);
           lastBurst = millis();
           if (histN < MAX_PER_HOUR) hist[histN++] = lastBurst;
           else { memmove(hist, hist + 1, sizeof(hist) - sizeof(hist[0])); hist[MAX_PER_HOUR - 1] = lastBurst; }
@@ -367,6 +372,8 @@ void setup() {
   Serial.println(TEST_SIGNAL ? "mode: TEST SIGNAL (no electrodes needed)" : "mode: ELECTRODES");
 
   analogReadResolution(12);
+  digitalWrite(PIN_LED, LOW);
+  pinMode(PIN_LED, OUTPUT);
   msgQ = xQueueCreate(8, sizeof(StimMsg));
   cmdQ = xQueueCreate(4, 12);
   dacOk = findDac();
