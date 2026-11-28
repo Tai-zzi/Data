@@ -85,12 +85,67 @@
 
 ## 구성
 
+### 시스템 설계도
+
+```mermaid
+flowchart LR
+  subgraph BODY["사람 (센서만 닿음)"]
+    E1["관자놀이 패치<br/>IN1P"]
+    E2["이어클립<br/>IN1N"]
+    E3["귀 뒤 기준전극<br/>RLDOUT"]
+    SND["코골이 소리"]
+  end
+
+  subgraph BOARD["빵판: ESP32-S3"]
+    ADS["ADS1292R (CJMCU-1292)<br/>1 kSPS · 24bit · 게인 6<br/>SPI: SCK4 MOSI5 MISO6 CS7<br/>DRDY15 START16 PWDN17"]
+    MIC["INMP441 마이크<br/>16 kHz I2S<br/>SCK40 WS41 SD39"]
+    MCU["ESP32-S3<br/>firmware/cogoaltis_fw2<br/>50 ms마다 패킷 (CRC16)"]
+    DAC["MCP4725 DAC<br/>I2C 0x60 · SDA2 SCL1"]
+    HOW["전류원 (Howland)<br/>op-amp + Rs 1k"]
+    DUM["더미 저항<br/>1k / 4.7k / 10k"]
+  end
+
+  ISO["USB 아이솔레이터"]
+
+  subgraph PC["노트북 (배터리 전원) · Python"]
+    PKT["packet.py<br/>serial_source.py<br/>패킷 해석 · 유실 보정"]
+    STR["stream.py<br/>필터 → 판정"]
+    GR["이갈이<br/>근전도 40~450 Hz<br/>기준선 x2.5, 0.8초 이상"]
+    SN["코골이<br/>소리 60~400 Hz<br/>2~7초 간격 반복"]
+    SL["수면 단계<br/>뇌파 0.5~35 Hz<br/>30초 에폭"]
+    GATE["안전 게이트<br/>stim_marker.py<br/>유예 · 60초 간격 · 시간당 20회<br/>포화 · 각성 시 보류"]
+    OUT["collect.py<br/>실시간 그래프<br/>events.csv · summary.md<br/>원본 session/"]
+  end
+
+  E1 --> ADS
+  E2 --> ADS
+  ADS -. RLD .-> E3
+  SND --> MIC
+  ADS -- SPI --> MCU
+  MIC -- I2S --> MCU
+  MCU -- "USB 시리얼 921600" --> ISO --> PKT
+  PKT --> STR
+  STR --> GR & SN & SL
+  GR --> GATE
+  SL --> GATE
+  GR & SN & SL --> OUT
+  GATE -- "자극 요청 마커 (기록만)" --> OUT
+  MCU -- I2C --> DAC --> HOW --> DUM
+
+  classDef done fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
+  classDef warn fill:#ffe5d0,stroke:#d9480f,color:#7f2704
+  classDef todo fill:#ffd6d6,stroke:#c92a2a,color:#7d0000
+  classDef check fill:#dbe9ff,stroke:#1c7ed6,color:#0b3d91
+  class ADS,MCU,PKT,STR,OUT,MIC done
+  class GR,SN,SL,GATE,DAC check
+  class HOW warn
+  class E3,DUM,ISO todo
 ```
-센서: ADS1292R(턱 EMG) + INMP441(소리)
-  -> ESP32-S3 (읽어서 패킷으로 보냄)  firmware/cogoaltis_fw2
-  -> USB 시리얼 (아이솔레이터 경유)
-  -> PC: 신호처리 -> 이갈이/코골이 판정 -> 실시간 그래프 + 파일 저장  collect.py
-```
+
+색 구분: 🟢 동작 확인 · 🔵 코드는 있으나 실측 검증 전 · 🟠 부품 수정 필요 · 🔴 추가/확인 필요
+
+- 자극 쪽(DAC → 전류원)은 **더미 저항에만** 연결합니다. 사람 몸으로 가는 선은 없습니다.
+- 지금 소프트웨어는 자극을 출력하지 않고 "요청 마커"만 기록합니다.
 
 ## 측정 v3: 전극 한 쌍 + 자극 요청 마커 (2026-11-21)
 
