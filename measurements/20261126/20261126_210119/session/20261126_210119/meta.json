@@ -1,0 +1,15 @@
+{
+  "source": "serial",
+  "tool": "collect",
+  "emg_fs": 1000,
+  "audio_fs": 16000,
+  "start_wall": "2026-11-26 21:01:19",
+  "packets": 28780,
+  "lost_packets": 1,
+  "bad_crc": 0,
+  "device_restarts": 0,
+  "measured_emg_fs": 1000.4,
+  "n_emg_samples": 1439050,
+  "n_audio_samples": 23024800,
+  "duration_s": 1439.05
+}
