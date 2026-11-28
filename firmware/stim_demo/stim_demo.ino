@@ -11,11 +11,13 @@
 
 // stim_demo : cogoaltis_fw2 (ADS1292R + INMP441 streaming) + DUMMY-RESISTOR pulse output.  ** NO ELECTRODES ON THE OUTPUT **
 //
-// Output circuit v3 (maximum with the parts on hand, see docs/images/breadboard_v3.png):
-//   MCP4725 VOUT -> DUMMY resistor 1k -> GND          (3.3 V full scale -> about 3.3 mA in the 1k dummy)
-//   GPIO14 <- MCP4725 VOUT (monitor)      GPIO8 <- top of the dummy resistor
+// Output circuit = README 배선도 v2 (see docs/images/breadboard_full.png):
+//   MCP4725 VOUT -> BB3 G/24 -> TL072 Howland current source (R1 R3 R4 10k, R2 11k, Rs 1k) -> Rf -> J/44
+//   J/44-J/48 = lead-wire position: DUMMY resistor 1k for now.   target current = VOUT x 1.1 mA/V
+//   GPIO14 <- MCP4725 VOUT (monitor)
+//   GPIO8  <- J/44 through a 10k/10k divider (J/44 can go above 3.3 V because the op-amp runs on 5 V)
 //   GPIO10 -> 330R -> LED -> GND           (LED is ON during every pulse; it is NOT in the current path)
-//   current in the dummy = V(GPIO8) / R_dummy   (no multimeter needed; the PC does the division)
+//   current in the dummy ~= 2 x V(GPIO8) / R_dummy   (firmware reports load_mV already x2; the PC divides)
 //
 // PC -> board text commands (one per line):
 //   H        heartbeat (PC must send at least every HB_TIMEOUT_MS, otherwise output -> 0 and DISARMED)
@@ -31,7 +33,8 @@
 // ---- stimulation demo settings (dummy resistor only) ----
 constexpr int DAC_PIN_A = 1, DAC_PIN_B = 2;     // MCP4725 SDA/SCL (auto-detected, measured: SDA=2, SCL=1)
 constexpr int PIN_MON_VOUT = 14;                // MCP4725 VOUT monitor
-constexpr int PIN_MON_LOAD = 8;                 // top of the dummy resistor
+constexpr int PIN_MON_LOAD = 8;                 // J/44 (top of the dummy) through 10k/10k divider
+constexpr float LOAD_DIV = 2.0f;                // divider ratio -> load_mV = reading x 2
 constexpr int PIN_LED = 10;                     // pulse indicator LED (through 330R)
 constexpr float DAC_VDD = 3.3f;
 constexpr int N_LEVEL = 5;
@@ -315,7 +318,7 @@ void stimTask(void* arg) {
             digitalWrite(PIN_LED, HIGH);
             vTaskDelay(pdMS_TO_TICKS(PULSE_ON_MS / 2));
             vout = max(vout, avgMv(PIN_MON_VOUT));              // measured in the middle of the pulse
-            vload = max(vload, avgMv(PIN_MON_LOAD));
+            vload = max(vload, (int)(avgMv(PIN_MON_LOAD) * LOAD_DIV));
             vTaskDelay(pdMS_TO_TICKS(PULSE_ON_MS - PULSE_ON_MS / 2));
             dacWrite(0);
             digitalWrite(PIN_LED, LOW);
@@ -327,7 +330,7 @@ void stimTask(void* arg) {
           lastBurst = millis();
           if (histN < MAX_PER_HOUR) hist[histN++] = lastBurst;
           else { memmove(hist, hist + 1, sizeof(hist) - sizeof(hist[0])); hist[MAX_PER_HOUR - 1] = lastBurst; }
-          int idle = avgMv(PIN_MON_LOAD);
+          int idle = (int)(avgMv(PIN_MON_LOAD) * LOAD_DIV);
           stimSay("#STIM DONE P%d pulses=%d/%lu vout_mV=%d load_mV=%d idle_load_mV=%d", n, done,
                   (unsigned long)BURST_PULSES, vout, vload, idle);
         }
@@ -381,7 +384,7 @@ void setup() {
     dacWrite(0);                                  // first thing: output 0 V
     bool ez = dacEepromZero();
     Serial.printf("#STIM DAC addr=0x%02X SDA=GPIO%d SCL=GPIO%d eeprom_zero=%s idle_vout_mV=%d idle_load_mV=%d\n",
-                  dacAddr, dacSda, dacScl, ez ? "OK" : "FAIL", avgMv(PIN_MON_VOUT), avgMv(PIN_MON_LOAD));
+                  dacAddr, dacSda, dacScl, ez ? "OK" : "FAIL", avgMv(PIN_MON_VOUT), (int)(avgMv(PIN_MON_LOAD) * LOAD_DIV));
     xTaskCreatePinnedToCore(stimTask, "stim", 4096, NULL, 3, NULL, 0);
   } else {
     Serial.println("#STIM NO_DAC (MCP4725 not found on GPIO1/2) - streaming without stimulation");

@@ -68,7 +68,7 @@ class FakeLink:
 
     def write(self, text):
         """stim_demo 펌웨어 흉내: 명령을 받으면 다음 read_bytes() 때 '#STIM' 응답 줄을 패킷 사이에 끼워 보낸다.
-        (펌웨어의 간격/시간당 제한까지는 흉내 내지 않음. 측정값은 VOUT -> 더미 1k 를 가정한 대략값)"""
+        (펌웨어의 간격/시간당 제한까지는 흉내 내지 않음. 측정값은 v2 전류원(1.1 mA/V) + 더미 1k 를 가정한 대략값)"""
         if not hasattr(self, "_replies"):
             self._replies, self._armed = [], False
         if text == "ARM":
@@ -82,7 +82,7 @@ class FakeLink:
                 self._replies.append(f"#STIM REJECT P{n} not_armed")
             else:
                 vout = int([0, 1.0, 1.6, 2.2, 2.8, 3.3][n] * 1000)
-                load = vout                                   # v3 회로: VOUT -> 더미 1k -> GND
+                load = int(vout * 1.1)                        # v2 회로: 전류 = VOUT x 1.1 mA/V, 더미 1k 양단 전압
                 self._replies.append(f"#STIM DONE P{n} pulses=5/5 vout_mV={vout} load_mV={load} idle_load_mV=0 (fake)")
 
     def close(self):
