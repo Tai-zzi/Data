@@ -48,6 +48,22 @@ class PacketParser:
         self.bad_crc = 0
         self.lost = 0          # seq 건너뜀으로 추정한 유실 패킷 수
         self._last_seq = None
+        self._text = bytearray()   # 패킷 사이에 끼어 온 글자 (펌웨어의 "#STIM ..." 줄)
+        self.lines = []            # 완성된 '#' 줄 (읽은 쪽이 비운다)
+
+    def _skip(self, junk):
+        """패킷이 아닌 바이트: '#'으로 시작하는 글줄만 골라 lines 에 넣는다."""
+        self._text += junk
+        while True:
+            j = self._text.find(b"\n")
+            if j < 0:
+                break
+            line = bytes(self._text[:j]).strip()
+            del self._text[:j + 1]
+            if line.startswith(b"#") and all(32 <= c < 127 for c in line):
+                self.lines.append(line.decode("ascii"))
+        if len(self._text) > 512:
+            del self._text[:-128]
 
     def feed(self, data):
         self.buf += data
@@ -56,9 +72,11 @@ class PacketParser:
         while True:
             i = self.buf.find(HEADER)
             if i < 0:
+                self._skip(self.buf[:-1])
                 del self.buf[:-1]          # 마지막 1바이트는 헤더 앞부분일 수 있어 보존
                 break
             if i > 0:
+                self._skip(self.buf[:i])
                 del self.buf[:i]
             if len(self.buf) < head:
                 break
@@ -114,3 +132,17 @@ if __name__ == "__main__":
         for g, (s, e, a) in zip(got, sent))
     print(f"수신 {len(got)}/{len(sent)}  CRC오류 {parser.bad_crc}  유실 {parser.lost}  "
           f"-> {'PASS' if ok else 'FAIL'}")
+    # 글줄 섞기: 패킷 사이 "#STIM" 줄을 빠짐없이 꺼내고 패킷도 그대로인지
+    p2, s2, want = PacketParser(), bytearray(), []
+    for seq in range(30):
+        s2 += pack(seq, seq, rng.integers(-9, 9, (50, 2)), rng.integers(-9, 9, 800))
+        if seq % 7 == 3:
+            s2 += f"#STIM DONE P{seq % 5 + 1} pulses=5/5\n".encode()
+            want.append(f"#STIM DONE P{seq % 5 + 1} pulses=5/5")
+    got2, pos = [], 0
+    while pos < len(s2):
+        n = int(rng.integers(1, 300))
+        got2 += p2.feed(bytes(s2[pos:pos + n]))
+        pos += n
+    ok2 = len(got2) == 30 and p2.lines == want and p2.bad_crc == 0
+    print(f"글줄 {len(p2.lines)}/{len(want)}  패킷 {len(got2)}/30 -> {'PASS' if ok2 else 'FAIL'}")

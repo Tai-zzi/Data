@@ -7,6 +7,7 @@
  - 패킷에 오디오가 없으면(n_aud=0) 오디오를 0으로 채운다 -> '턱 EMG만' 간이 시험 가능.
  - 목록 확인:  python serial_source.py --list"""
 import sys
+from collections import deque
 
 import numpy as np
 
@@ -44,8 +45,12 @@ class SerialLink:
         n = self.ser.in_waiting
         return self.ser.read(n) if n else b""
 
+    def write(self, text):
+        """보드로 글 명령 한 줄 보내기 (stim_demo 펌웨어: H / ARM / P<n> / S)."""
+        self.ser.write((text + "\n").encode("ascii"))
+
     def on_stimulus(self, t, level):
-        pass        # TODO(할 일 4): 자극 명령을 ESP32로 보내는 곳. 안전 검토 전까지 비워 둠
+        pass        # stream.py StimController 경로는 쓰지 않음 (collect.py --dummy-stim 은 write()로 직접 보냄)
 
     def close(self):
         self.ser.close()
@@ -77,6 +82,13 @@ class SerialSource:
         self._frames = self._last_n = 0
         self._t_first = self._t_last = None
         self._warned = set()
+        self._sat = deque(maxlen=1200)              # 최근 60초(패킷 1200개)의 (포화 샘플 수, 샘플 수)
+
+    def saturated(self, frac=0.05):
+        """턱 EMG '원본' 값이 ADC 끝(±95% 이상)에 붙어 있는 비율이 frac보다 크면 True (전극 떨어짐/접촉 불량).
+        필터를 거친 값으로 보면 끝에 붙은 평평한 신호가 0처럼 보여서 놓친다 -> 원본으로 판정한다."""
+        n = sum(b for _, b in self._sat)
+        return bool(n) and sum(a for a, _ in self._sat) / n > frac
 
     def _warn(self, key, msg):
         if key not in self._warned:
@@ -90,6 +102,7 @@ class SerialSource:
         if pkt.emg.shape[1] <= max(C.CH_EEG, C.CH_EMG):
             self._warn("ch", f"패킷 채널 수({pkt.emg.shape[1]})가 CH_EEG/CH_EMG 설정과 안 맞아 무시합니다.")
             return
+        self._sat.append((int(np.count_nonzero(np.abs(pkt.emg[:, C.CH_EMG]) >= int(0.95 * 2 ** 23))), n))
         emg = (np.column_stack((pkt.emg[:, C.CH_EEG], pkt.emg[:, C.CH_EMG])) * self._scale).astype(np.float32)
         aud = pkt.audio
         if len(aud) == 0:

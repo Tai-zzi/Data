@@ -57,10 +57,33 @@ class FakeLink:
             if self.rng.random() < self.corrupt:
                 pkt = pkt[:30] + b"\x00" + pkt[31:]
             out += pkt
+        for line in getattr(self, "_replies", []):
+            out += (line + "\n").encode("ascii")
+        if hasattr(self, "_replies"):
+            self._replies.clear()
         return bytes(out)
 
     def on_stimulus(self, t, level):
         self.night.apply_stimulus(t, level)
+
+    def write(self, text):
+        """stim_demo 펌웨어 흉내: 명령을 받으면 다음 read_bytes() 때 '#STIM' 응답 줄을 패킷 사이에 끼워 보낸다.
+        (펌웨어의 간격/시간당 제한까지는 흉내 내지 않음. 측정값은 1k+LED+1k 더미를 가정한 대략값)"""
+        if not hasattr(self, "_replies"):
+            self._replies, self._armed = [], False
+        if text == "ARM":
+            self._armed = True
+            self._replies.append("#STIM ARMED max_level=5 burst=5x100ms gap=10s (fake)")
+        elif text == "S":
+            self._armed = False
+        elif text.startswith("P"):
+            n = int(text[1:])
+            if not self._armed:
+                self._replies.append(f"#STIM REJECT P{n} not_armed")
+            else:
+                vout = int((2.0 + 0.3 * (n - 1)) * 1000)
+                load = max(0, (vout - 1800) // 2)
+                self._replies.append(f"#STIM DONE P{n} pulses=5/5 vout_mV={vout} load_mV={load} idle_load_mV=0 (fake)")
 
     def close(self):
         pass

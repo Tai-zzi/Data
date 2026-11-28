@@ -3,6 +3,7 @@
        python collect.py COM4 --minutes 60        (60분 뒤 자동 종료)
        python collect.py COM4 --no-gui            (창 없이 저장만: 밤새 측정용, Ctrl+C로 종료)
        python collect.py --fake --minutes 8       (장치 없이 가짜 ESP32로 코드만 시험)
+       python collect.py COM4 --dummy-stim 1 --mark-warmup 0.5   (더미 저항 시연: firmware/stim_demo 필요, 출력엔 더미 저항만)
 옵션: --window 5 (그래프에 보이는 분, 기본 5)  --baud 921600  --out collections  --hours 10 (최대 기록 시간)
 하는 일:
   - 데이터를 받는 일(별도 스레드)과 그래프 그리기를 분리해서, 그래프가 느려져도 데이터가 빠지지 않는다.
@@ -50,11 +51,14 @@ def hms(sec):
 
 class Stats:
     """감지된 사건 목록과 events.csv 기록."""
-    def __init__(self, out, marker=None):
+    def __init__(self, out, marker=None, sat_fn=None, dummy_level=0):
         self.t0 = time.time()
         self.grind, self.snore, self.apnea = [], [], []
         self.g_idx = self.s_idx = self.o_idx = 0
         self.marker = marker
+        self.sat_fn = sat_fn or (lambda: False)     # 턱 EMG 원본 포화 여부 (serial_source.SerialSource.saturated)
+        self.dummy_level = dummy_level              # 0 = 기록만, 1~5 = 더미 저항 시연
+        self.pulses = []                            # 보드가 확인한 더미 펄스: (t, 단계, 펄스 수, DAC mV, 더미 mV, mA)
         self.prev_snore_end = None
         self.f = open(os.path.join(out, "events.csv"), "w", newline="", encoding="utf-8-sig")
         self.w = csv.writer(self.f)
@@ -72,10 +76,12 @@ class Stats:
             self.o_idx += 1
             if self.marker is None:
                 continue
-            n = proc.n
-            sat = bool(n and float(np.median(proc.emg_env[max(0, n - 1200):n])) > C.EMG_SATURATION_UV)
+            sat = self.sat_fn()
             if self.marker.request(t, proc.current_stage(), quality_ok=not sat, info={"이갈이_시작": hms(g0)}):
-                self.add("자극 요청 마커(실제 출력 없음)", t, t, f"수면 {STAGE_LABEL.get(proc.current_stage(), '판정 전')}")
+                kind = (f"더미 저항 펄스 요청 P{self.dummy_level}" if self.dummy_level else "자극 요청 마커(실제 출력 없음)")
+                self.add(kind, t, t, f"수면 {STAGE_LABEL.get(proc.current_stage(), '판정 전')}")
+            elif self.dummy_level:
+                print(f"[{hms(t)}] 이갈이 확정, 펄스 보류: {self.marker.last_reason()}", flush=True)
         while self.g_idx < len(proc.grind_events):
             s, e = proc.grind_events[self.g_idx]
             self.g_idx += 1
@@ -119,6 +125,8 @@ def write_summary(out, proc, st, stats, args, started, final):
                            for k in sorted(STAGE_LABEL, reverse=True)},
                 수면_판정불가_에폭=int(sum(proc.stage_artifact)), 수면_에폭=len(proc.stage_v),
                 자극_요청_마커=st.marker.summary() if st.marker else None,
+                더미_펄스_보드확인=[dict(시각=hms(t), 단계=l, 펄스=p, DAC_mV=v, 더미_mV=d, 전류_mA=round(m, 3))
+                              for t, l, p, v, d, m in st.pulses] if st.dummy_level else None,
                 한채널_공유=bool(C.SINGLE_CHANNEL), 수신=stats, 가짜데이터=bool(args.fake))
     with open(os.path.join(out, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
@@ -149,10 +157,13 @@ def write_summary(out, proc, st, stats, args, started, final):
 - 30초 에폭 {info['수면_에폭']}개 중 근전도가 섞여 저주파만으로 판정(REM 제외) {info['수면_판정불가_에폭']}개
 - 전극: {'한 쌍(이어클립 + 패치)으로 뇌파와 근전도를 같은 채널에서 주파수로 나눠 봄' if C.SINGLE_CHANNEL else f'EEG 열 {C.CH_EEG}, EMG 열 {C.CH_EMG}'}
 
-## 자극 요청 마커 (실제 자극 출력 없음, 기록만)
+## 자극 요청 마커 ({'더미 저항 시연: 통과하면 보드가 더미 저항에 펄스 출력' if st.dummy_level else '실제 자극 출력 없음, 기록만'})
 - {st.marker.summary() if st.marker else '꺼짐'}
-- 조건: 시작 후 {st.marker.gate.cfg.warmup_min if st.marker else '-'}분 유예, 최소 {C.MARK_GAP_S:.0f}초 간격, 시간당 {C.MARK_MAX_PER_HOUR}회, 밤당 {C.MARK_MAX_PER_NIGHT}회, 신호 포화 시 보류{', 각성이면 보류' if C.MARK_SKIP_AWAKE else ''}
+- 조건: 시작 후 {st.marker.gate.cfg.warmup_min if st.marker else '-'}분 유예, 최소 {C.MARK_GAP_S:.0f}초 간격, 시간당 {C.MARK_MAX_PER_HOUR}회, 밤당 {C.MARK_MAX_PER_NIGHT}회, 신호 포화 시 보류{', 각성이면 보류' if st.marker and st.marker.skip_awake else ''}
 - 모든 판단(마커/보류와 이유): stim_requests.csv
+""" + (f"""- **더미 저항 시연**: 보드가 확인한 펄스 {len(st.pulses)}회 (사람 몸이 아닌 더미 저항 출력)
+""" + "".join(f"  - {hms(t)} P{l} 펄스 {p}, DAC {v} mV, 더미 양단 {d} mV -> 약 {m:.2f} mA\n" for t, l, p, v, d, m in st.pulses)
+   if st.dummy_level else "") + f"""
 
 ## 시간대별
 | 구간 | 이갈이 횟수 | 코골이 시간(분) | 무호흡 의심 |
@@ -261,7 +272,7 @@ def make_snapshot(proc, st, window_s):
                 snore_flag=proc.snore_flag[sl].copy(), apnea=list(st.apnea),
                 grind_t=ends, grind_y=np.arange(1, len(ends) + 1),
                 cum_t=idx * HOP_S / 60, cum_snore=np.cumsum(proc.snore_flag[:n])[idx] * HOP_S / 60,
-                emg_warn=bool(len(proc.emg_env[sl]) and float(np.median(proc.emg_env[sl])) > C.EMG_SATURATION_UV),
+                emg_warn=st.sat_fn(),
                 marks=list(st.marker.marks) if st.marker else [],
                 summary_text=f"이갈이 {len(st.grind)}회 | 코골이 {s_sec / 60:.1f}분 | 무호흡 의심 {len(st.apnea)}회(비진단)"
                              f"\n수면(추정): {STAGE_LABEL.get(proc.current_stage(), '판정 전(30초마다)')}"
@@ -295,9 +306,22 @@ def main():
     ap.add_argument("--mark-warmup", type=float, default=None,
                     help=f"자극 요청 마커 시작 유예(분, 기본 {C.MARK_WARMUP_MIN}). 시연 때 0.5 등으로 줄임")
     ap.add_argument("--no-marker", action="store_true", help="자극 요청 마커 끔")
+    ap.add_argument("--dummy-stim", type=int, default=0, metavar="단계",
+                    help="더미 저항 시연(1~5): 이갈이가 안전 조건을 통과하면 보드(firmware/stim_demo)에 펄스 요청. "
+                         "출력 쪽에는 더미 저항만 연결")
+    ap.add_argument("--dummy-ohm", type=float, default=1000, help="지금 꽂은 더미 저항 값(옴). 전류 계산용")
     args = ap.parse_args()
     if not args.fake and not args.port:
         raise SystemExit(__doc__)
+    if args.dummy_stim and not 1 <= args.dummy_stim <= 5:
+        raise SystemExit("--dummy-stim 단계는 1~5")
+    if args.dummy_stim and args.no_marker:
+        raise SystemExit("--dummy-stim 은 안전 게이트(마커)를 거쳐야 하므로 --no-marker 와 같이 쓸 수 없습니다")
+    if args.dummy_stim and not args.fake:
+        print("※ 더미 저항 시연: 자극 출력(MCP4725 → 1k → LED → 더미 저항)에는 사람 몸/전극이 연결되면 안 됩니다.")
+        print("  몸에 붙은 전극은 ADS1292R(3.5mm 잭) 쪽에만 있어야 합니다. 노트북 충전기는 뽑고 USB 아이솔레이터를 거칩니다.")
+        if input("  자극 출력에는 더미 저항만 연결됨 -> YES 입력: ").strip().upper() != "YES":
+            raise SystemExit("취소했습니다.")
     if args.fake:
         args.no_gui = True
     started = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -308,7 +332,11 @@ def main():
     print(f"[시작] {started}  저장 폴더: {os.path.abspath(out)}")
     print(f"[설정] 턱 EMG 열={C.CH_EMG}, EEG 열={C.CH_EEG}{' (한 채널 공유: 이어클립 + 패치)' if C.SINGLE_CHANNEL else ''}, "
           f"포트={'(가짜 ESP32)' if args.fake else args.port}, baud={args.baud}")
-    print("[설정] 자극: 실제 출력 없음. 이갈이 확정 시 안전 조건을 통과하면 '자극 요청 마커'만 기록 (stim_requests.csv)")
+    if args.dummy_stim:
+        print(f"[설정] 더미 저항 시연: 이갈이 확정 + 안전 조건 통과 시 보드에 P{args.dummy_stim} 펄스 요청 "
+              f"(더미 {args.dummy_ohm:.0f} 옴, 깨어 있는 시연이라 '각성' 보류는 끔)")
+    else:
+        print("[설정] 자극: 실제 출력 없음. 이갈이 확정 시 안전 조건을 통과하면 '자극 요청 마커'만 기록 (stim_requests.csv)")
     print("[안내] 처음 10초는 조용히 계세요 (평소 잡음 학습). 전극을 몸에 붙이기 전에 아이솔레이터와 노트북 배터리를 확인했나요?")
 
     import matplotlib
@@ -330,12 +358,55 @@ def main():
     marker = None
     if not args.no_marker:
         from stim_marker import StimMarker
-        marker = StimMarker(out, args.mark_warmup)
-    st = Stats(out, marker)
+        if args.dummy_stim:
+            marker = StimMarker(out, args.mark_warmup, armed=True, skip_awake=False,
+                                on_send=lambda t: link.write(f"P{args.dummy_stim}"))
+        else:
+            marker = StimMarker(out, args.mark_warmup)
+    st = Stats(out, marker, sat_fn=src.saturated, dummy_level=args.dummy_stim)
     lock, stop, state = threading.Lock(), threading.Event(), dict(done=False, first=True, last_save=time.time())
+    board = dict(armed=False, last_hb=0.0, started=time.time(), warned=False)
+
+    def board_link():
+        """더미 시연: 1초마다 생존신호(H), 무장 전이면 ARM. 보드가 보낸 '#STIM' 줄을 처리."""
+        if not args.dummy_stim:
+            return
+        now = time.time()
+        if now - board["last_hb"] >= 1.0:
+            board["last_hb"] = now
+            link.write("H")
+            if not board["armed"]:
+                link.write("ARM")
+                if not board["warned"] and now - board["started"] > 15:
+                    board["warned"] = True
+                    print("[경고] 보드가 ARM에 응답하지 않습니다. firmware/stim_demo 가 올라가 있는지 확인하세요.", flush=True)
+        lines, src.parser.lines = src.parser.lines, []
+        for line in lines:
+            t = proc.now
+            if line.startswith("#STIM ARMED"):
+                board["armed"] = True
+                print(f"[보드] 무장됨: {line[12:]}", flush=True)
+            elif line.startswith("#STIM DISARMED"):
+                board["armed"] = False
+                print(f"[보드] 무장 해제: {line[15:]}", flush=True)
+            elif line.startswith("#STIM DONE"):
+                kv = dict(p.split("=", 1) for p in line.split() if "=" in p)
+                lvl = int(line.split()[2][1:])
+                vout, vload = int(kv.get("vout_mV", 0)), int(kv.get("load_mV", 0))
+                ma = vload / args.dummy_ohm
+                st.pulses.append((t, lvl, kv.get("pulses", "?"), vout, vload, ma))
+                st.add("더미 저항 펄스 출력(보드 확인)", t, t,
+                       f"P{lvl} 펄스 {kv.get('pulses', '?')}, DAC {vout} mV, 더미 양단 {vload} mV -> 약 {ma:.2f} mA")
+            elif line.startswith("#STIM REJECT"):
+                st.add("보드가 펄스 거부", t, t, line[13:])
+            else:
+                print(f"[보드] {line}", flush=True)
 
     def worker():
         while not stop.is_set():
+            if args.dummy_stim:
+                with lock:
+                    board_link()
             d = src.read_available()
             if d is None:
                 if src.finished:
@@ -370,7 +441,7 @@ def main():
                 if time.time() - last >= 60:
                     last = time.time()
                     print(f"[{hms(proc.now)}] 이갈이 {len(st.grind)}회, 코골이 {len(st.snore)}구간 | {src.status()}", flush=True)
-                    if proc.n and float(np.median(proc.emg_env[max(0, proc.n - 1200):proc.n])) > C.EMG_SATURATION_UV:
+                    if src.saturated():
                         print("   경고: 턱 EMG 신호가 너무 큽니다(포화). 전극 접촉/연결을 확인하세요.", flush=True)
         else:
             import matplotlib.pyplot as plt
@@ -396,6 +467,11 @@ def main():
     finally:
         stop.set()
         th.join(timeout=5)
+        if args.dummy_stim:
+            try:
+                link.write("S")                                     # 끝낼 때 출력 0 + 무장 해제
+            except Exception:
+                pass
         with lock:
             st.close_active(proc)
             stats = src.stats()

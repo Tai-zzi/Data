@@ -102,7 +102,8 @@ flowchart LR
     BIAS["바이어스 저항<br/>1 MΩ x5 직렬 (약 5 MΩ)<br/>IN1P→RLDOUT, IN1N→RLDOUT"]
     DAC["MCP4725 DAC<br/>I2C 0x60 · SDA2 SCL1<br/>VOUT 모니터 → GPIO14"]
     RSER["직렬 저항 1k<br/>(전류 제한)"]
-    DUM["더미 저항<br/>1k / 4.7k / 10k"]
+    LED["LED<br/>긴 다리 → 짧은 다리"]
+    DUM["더미 저항 1k<br/>위쪽 전압 → GPIO8"]
   end
 
   ISO["노트북 배터리 전원<br/>(충전기 뽑기)<br/>+ USB 아이솔레이터"]
@@ -130,14 +131,16 @@ flowchart LR
   SL --> GATE
   GR & SN & SL --> OUT
   GATE -- "자극 요청 마커 (기록만)" --> OUT
-  MCU -- I2C --> DAC --> RSER --> DUM
+  MCU -- "I2C (firmware/stim_demo)" --> DAC --> RSER --> LED --> DUM
+  GATE -- "더미 시연: P 명령" --> MCU
 
   classDef done fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
   classDef todo fill:#ffd6d6,stroke:#c92a2a,color:#7d0000
   classDef check fill:#dbe9ff,stroke:#1c7ed6,color:#0b3d91
   class ADS,MCU,PKT,STR,OUT,MIC,DAC done
   class GR,SN,SL,GATE check
-  class BIAS,RSER,DUM,ISO todo
+  class BIAS,RSER,LED,DUM todo
+  class ISO done
 ```
 
 색 구분: 🟢 동작 확인 · 🔵 코드는 있으나 실측 검증 전 · 🔴 가지고 있는 부품으로 새로 꽂을 것 / 확인할 것
@@ -145,7 +148,57 @@ flowchart LR
 - **추가 부품 없이** 가지고 있는 부품(ESP32-S3, CJMCU-1292, INMP441, MCP4725, 저항 키트 10 Ω~1 MΩ, 100 nF, 빵판)만 씁니다.
 - 자극 쪽(DAC → 직렬 저항)은 **더미 저항에만** 연결합니다. 사람 몸으로 가는 선은 없습니다.
 - TL072는 5V 단전원·0~3.3V 입력에서 동작 범위를 벗어나므로 이 시연에서는 쓰지 않습니다 (꽂혀 있어도 연결 안 함).
-- 지금 소프트웨어는 자극을 출력하지 않고 "요청 마커"만 기록합니다.
+- 기본 실행(`collect.py`)은 자극을 출력하지 않고 "요청 마커"만 기록합니다. 더미 저항 시연(`--dummy-stim`)일 때만 더미 저항에 펄스를 냅니다.
+
+### 더미 저항 시연 배선 (멀티미터 없이, 가진 부품만)
+
+이를 물면 → 이갈이 감지 → 안전 게이트 통과 → ESP32가 펄스 출력 → **LED가 5번 깜빡이고**, ESP32가 더미 저항 전압을 직접 재서 전류(mA)를 화면에 띄웁니다.
+
+**꽂기 전에: USB를 뽑아 전원을 끕니다.**
+
+① 기존 자극 회로(TL072 쪽)는 쓰지 않으니 전원을 끊습니다
+
+| 할 일 | 위치 |
+|---|---|
+| ESP32 **5V** → 자극 빵판 선을 뽑음 | 자극 빵판 A/30 (그림의 ③) |
+| MCP4725 **VOUT** 선이 G/24에 꽂혀 있으면 뽑음 | 자극 빵판 G/24 |
+
+② 자극 빵판 **왼쪽 빈 곳(5~15번 줄, F~J 쪽)** 에 새로 꽂습니다
+(이미 뭔가 꽂혀 있으면 다른 빈 줄로 옮겨도 됩니다. **같은 번호 줄의 F~J는 서로 연결**된다는 것만 지키면 됩니다)
+
+```
+ 줄 번호 →   5        9        11        15
+ J열     [VOUT선]          [GPIO8선]  [GND선 → − 레일]
+ I열      ●──1k──●          ●──더미 1k──●
+ H열               ●─LED─●
+                 (긴 다리) (짧은 다리)
+ F열    [GPIO14선]
+```
+
+| 부품 / 선 | 한쪽 끝 | 다른 쪽 끝 | 비고 |
+|---|---|---|---|
+| 선: MCP4725 **VOUT** | MCP4725 모듈 VOUT 핀 | **J/5** | |
+| 선: ESP32 **GPIO14** | ESP32 14번 핀 | **F/5** | DAC 전압 모니터 (이미 VOUT에 꽂혀 있으면 그대로 둬도 됨) |
+| 저항 **1k** (갈색-검정-빨강) | **I/5** | **I/9** | 전류 제한 |
+| **LED** | 긴 다리(+) **H/9** | 짧은 다리(−, 테두리가 평평한 쪽) **H/11** | 방향이 반대면 안 켜짐. 빨간 LED가 가장 잘 켜짐 |
+| 저항 **1k** = 더미 저항 | **I/11** | **I/15** | 사람 몸 대신 |
+| 선: ESP32 **GPIO8** | ESP32 8번 핀 | **J/11** | 더미 저항 위쪽 전압 측정 (멀티미터 대신) |
+| 선: **GND** | **J/15** | 빵판 **− 레일**(ESP32 GND와 같은 레일) | |
+
+- MCP4725: VDD → **3V3**, GND → GND, SDA → **GPIO2**, SCL → **GPIO1** (11/21 측정값, 펌웨어가 자동으로 찾음)
+- 전류 = (DAC 전압 − LED 약 1.8 V) ÷ (1k + 1k). 1단계 2.0 V ≈ 0.1 mA, 5단계 3.2 V ≈ 0.7 mA. **LED를 잘 보려면 5단계**
+- 펄스: 100 ms 켜짐 / 100 ms 꺼짐 × 5번 = 1초. 펌웨어가 최소 10초 간격, 시간당 20회, 생존신호 3초 끊기면 0V를 직접 지킴
+
+③ 실행 순서
+
+1. Arduino IDE에서 `firmware/stim_demo` 업로드 (보드 ESP32S3 Dev Module, USB CDC On Boot = Disabled, UART 포트). **업로드할 때 전극은 몸에서 뗌**
+2. 코드 먼저 시험(장치 없이): `python collect.py --fake --minutes 3 --mark-warmup 0.5 --dummy-stim 5`
+3. 노트북 충전기 뽑기 → PC → **USB 아이솔레이터** → ESP32. 전극은 **ADS1292R(3.5mm 잭) 쪽에만** 붙임
+4. `python collect.py COM4 --dummy-stim 5 --mark-warmup 0.5 --dummy-ohm 1000` → `YES` 입력
+5. 처음 10초 가만히 → 30초 뒤 이를 2~3초 꽉 물기 → **LED 5번 깜빡임** + 화면에 `더미 저항 펄스 출력(보드 확인) ... 약 0.xx mA`
+6. 다음 펄스는 **60초 뒤**부터 (안전 게이트 최소 간격). 창을 닫으면 출력 0 + 저장
+
+- 화면에 `펄스 보류: 신호 품질 불량(클리핑/포화)`가 나오면 턱 EMG 입력이 포화된 것입니다(전극 접촉 확인). 이때는 펄스가 나가지 않는 것이 정상입니다.
 
 ## 측정 v3: 전극 한 쌍 + 자극 요청 마커 (2026-11-21)
 

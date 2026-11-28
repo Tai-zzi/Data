@@ -170,7 +170,9 @@ def classify_epoch(x, fs, low_only=False):
     low_only=True: 근전도가 섞인 에폭용. 근전도에 덮이는 베타를 빼고 0.5~15 Hz 안의 비율로만 각성/깊은/얕은 판정 (REM 판정 안 함)."""
     f, p = welch(x, fs, nperseg=int(4 * fs))
     tot = p[(f >= 0.5) & (f < (15 if low_only else 30))].sum()
-    rel = {k: p[(f >= lo) & (f < hi)].sum() / tot for k, (lo, hi) in C.BANDS.items()}
+    if not tot > 0:                                  # 신호가 완전히 평평함(전극 떨어짐/포화): 판정 불가 -> 안전하게 '각성'으로 둔다
+        return STAGE_W, {k: float("nan") for k in C.BANDS}
+    rel ={k: p[(f >= lo) & (f < hi)].sum() / tot for k, (lo, hi) in C.BANDS.items()}
     if low_only:
         rel["beta"] = float("nan")
         if rel["alpha"] > C.WAKE_ALPHA_REL:
