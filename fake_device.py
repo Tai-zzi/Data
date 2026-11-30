@@ -71,7 +71,12 @@ class FakeLink:
         (펌웨어의 간격/시간당 제한까지는 흉내 내지 않음. 측정값은 v2 전류원(1.1 mA/V) + 더미 1k 를 가정한 대략값)"""
         if not hasattr(self, "_replies"):
             self._replies, self._armed = [], False
-        if text == "ARM":
+        if text == "V":                                       # cogoaltis_fw3 흉내
+            self._replies.append("#INFO COGOALTIS-FW3 led_pin=10 (fake)")
+        elif text == "L":
+            self._leds = getattr(self, "_leds", 0) + 1
+            self._replies.append(f"#LED BLINK n={self._leds} pattern=5x100ms (fake)")
+        elif text == "ARM":
             self._armed = True
             self._replies.append("#STIM ARMED max_level=5 burst=5x100ms gap=10s (fake)")
         elif text == "S":

@@ -16,6 +16,12 @@ STAGE_W, STAGE_R, STAGE_L, STAGE_D = 3, 2, 1, 0   # 값이 클수록 '깨어 있
 STAGE_LABEL = {3: "각성", 2: "REM", 1: "얕은 수면", 0: "깊은 수면"}
 
 
+def db(x):
+    """진폭(int16 최대 = 1.0) -> dB (대략값, 보정 안 됨: config.DB_OFFSET 참고). 값이 없으면 nan."""
+    x = float(x)
+    return 20 * np.log10(x + 1e-12) + C.DB_OFFSET if np.isfinite(x) else float("nan")
+
+
 class CausalFilter:
     """청크 사이에 상태를 유지하는 실시간용 필터."""
     def __init__(self, sos):
@@ -42,37 +48,53 @@ class WindowRMS:
 
 
 class RunDetector:
-    """값이 임계값(기준선 x ratio)을 min_dur 이상 넘으면 '활동 중'으로 판정.
-    hold 초 이상 조용해지면 종료. 기준선은 처음 init_s초(조용한 구간)로 학습."""
-    def __init__(self, ratio, min_dur, hold):
+    """값이 임계값(기준선 x ratio)을 min_dur 이상 넘으면 '활동 중'으로 판정. hold 초 이상 조용해지면 종료.
+    기준선: 처음 BASELINE_INIT_S초의 중앙값으로 시작 -> 이후 '최근 base_win초 값의 하위 base_pct%'로 1초마다 갱신.
+    (v2) 예전에는 조용할 때 조금씩 따라가는 방식이라, 시끄러운 구간/큰 튐 뒤에 기준선이 올라간 채로 오래 남아
+    다음 감지가 늦어졌다. 백분위수는 짧게 튄 값의 영향을 받지 않고, 시끄러운 구간이 끝나면 base_win 안에 돌아온다.
+    step(..., skip=True): 비정상 노이즈 구간. '조용함'으로 취급하고 기준선 계산에도 넣지 않는다."""
+    def __init__(self, ratio, min_dur, hold, base_win=60.0, base_pct=20):
         self.ratio, self.min_dur, self.hold = ratio, min_dur, hold
+        self.base_pct = base_pct
         self.n_init = int(C.BASELINE_INIT_S / HOP_S)
         self._init, self.baseline = [], None
+        self._ring = np.zeros(int(base_win / HOP_S), np.float32)
+        self._ri = self._rn = self._since = 0
         self.active, self.cand, self.last_above = False, None, None
         self.thr = np.nan
 
-    def step(self, t, v):
+    def _push(self, v):
+        self._ring[self._ri] = v
+        self._ri = (self._ri + 1) % len(self._ring)
+        self._rn = min(self._rn + 1, len(self._ring))
+        self._since += 1
+        if self._since >= int(round(1.0 / HOP_S)) and self._rn >= self.n_init:
+            self._since = 0
+            self.baseline = float(np.percentile(self._ring[:self._rn], self.base_pct))
+
+    def step(self, t, v, skip=False):
         """반환: (활동중?, 방금 확정된 시작시각 or None, 방금 끝난 시각 or None)"""
         onset = end = None
         if self.baseline is None:
-            self._init.append(v)
+            if not skip:
+                self._init.append(v)
+                self._push(v)
             if len(self._init) >= self.n_init:
                 self.baseline = float(np.median(self._init))
             return False, None, None
+        if not skip:
+            self._push(v)
         self.thr = self.baseline * self.ratio
-        if v > self.thr:
+        if v > self.thr and not skip:
             self.last_above = t
             if self.cand is None:
                 self.cand = t
             if not self.active and t - self.cand >= self.min_dur:
                 self.active, onset = True, self.cand
-        else:
-            if self.cand is not None and t - self.last_above >= self.hold:
-                if self.active:
-                    self.active, end = False, self.last_above
-                self.cand = None
-            if self.cand is None:                       # 조용할 때만 기준선 갱신
-                self.baseline += C.BASELINE_ADAPT * (v - self.baseline)
+        elif self.cand is not None and t - self.last_above >= self.hold:
+            if self.active:
+                self.active, end = False, self.last_above
+            self.cand = None
         return self.active, onset, end
 
 
@@ -81,20 +103,27 @@ class SnoreDetector:
      1) 규칙 반복: 소리 시작 간격이 SNORE_INTERVAL 안에 있는 것이 연속으로 SNORE_MIN_INTERVALS번 이어짐
         (예: 2번 = 소리 3번. 한두 번 난 소리가 우연히 규칙적인 경우를 걸러냄)
      2) 긴 소리: 큰 저주파 소리가 SNORE_SUSTAIN_S 이상 끊기지 않고 이어짐 (계속 드르르륵)
-    마지막 코골이 소리 후 SNORE_HOLD_S 동안 없으면 OFF."""
+    마지막 코골이 소리 후 SNORE_HOLD_S 동안 없으면 OFF.
+    (v2) 숨소리 조각을 합치고(SNORE_PULSE_GAP), 간격이 너무 짧은 소리는 같은 숨으로 보고 반복 계산을 끊지 않는다."""
     def __init__(self):
-        self.pulse = RunDetector(C.SNORE_RATIO, C.SNORE_PULSE_MIN, 0.3)
+        self.pulse = RunDetector(C.SNORE_PULSE_RATIO, C.SNORE_PULSE_MIN, C.SNORE_PULSE_GAP,
+                                 C.SNORE_BASE_WIN_S, C.SNORE_BASE_PCT)
         self.on, self.last_onset, self.last_seen, self.thr = False, None, None, np.nan
         self.chain, self.chain_start = 0, None
+        self.onsets = []                                     # 모든 숨소리(소리 1회) 시작 시각: 무호흡 의심 판정에 씀
 
-    def step(self, t, v):
+    def step(self, t, v, skip=False):
         """반환: (코골이 상태, 이번에 ON으로 바뀌며 소급 표시할 시작시각 or None)"""
-        active, onset, _ = self.pulse.step(t, v)
+        active, onset, _ = self.pulse.step(t, v, skip)
         self.thr = self.pulse.thr
         retro = None
         if onset is not None:
+            self.onsets.append(onset)
             lo, hi = C.SNORE_INTERVAL
-            if self.last_onset is not None and lo <= onset - self.last_onset <= hi:
+            iv = None if self.last_onset is None else onset - self.last_onset
+            if iv is not None and iv < lo:
+                onset = None                                 # 같은 숨의 다음 조각: 반복 계산을 끊지 않고 무시
+            elif iv is not None and iv <= hi:
                 if self.chain == 0:
                     self.chain_start = self.last_onset
                 self.chain += 1
@@ -102,6 +131,7 @@ class SnoreDetector:
                     self.on, retro = True, self.chain_start
             else:
                 self.chain = 0
+        if onset is not None:
             self.last_onset = onset
             if self.on:
                 self.last_seen = onset
@@ -188,17 +218,28 @@ def classify_epoch(x, fs, low_only=False):
 
 
 class StreamProcessor:
-    def __init__(self, stimulator=None, capacity_hours=10):
+    def __init__(self, stimulator=None, capacity_hours=10, seed=None):
+        """seed: 사용자 프로필의 평소 값 {'aud': 소리 포락선, 'emg': 턱 EMG 포락선} (user_store.seed_levels).
+        있으면 처음 10초 학습을 기다리지 않고 그 값으로 감지를 시작하고, 이후에는 실제 값으로 바로 갱신된다."""
         fs, afs = C.EMG_FS, C.AUDIO_FS
         self.f_eeg = CausalFilter(butter(2, C.EEG_BAND, "bandpass", fs=fs, output="sos"))
         band = C.EMG_BAND_SHARED if C.SINGLE_CHANNEL else C.EMG_BAND     # 한 채널 공유면 뇌파 대역과 겹치지 않게
         self.f_emg = CausalFilter(butter(4, band, "bandpass", fs=fs, output="sos"))
         self.f_notch = CausalFilter(mains_notch_sos(fs, C.EMG_BAND[1]))      # 60Hz + 배수
         self.f_aud = CausalFilter(butter(4, C.AUDIO_BAND, "bandpass", fs=afs, output="sos"))
+        self.f_wide = CausalFilter(butter(2, 40, "highpass", fs=afs, output="sos"))           # 소음 판정용 (직류 제거)
+        self.f_hf = CausalFilter(butter(4, C.GSND_BAND, "bandpass", fs=afs, output="sos"))   # 이갈이 소리 후보
         self.env_emg = WindowRMS(int(round(C.EMG_WIN_S / HOP_S)))
-        self.env_aud = WindowRMS(int(round(C.AUDIO_FRAME_S / HOP_S)))
-        self.grind = RunDetector(C.EMG_RATIO, C.GRIND_MIN_DUR, C.GRIND_MERGE_GAP)
+        self.env_aud = WindowRMS(int(round(C.SNORE_ENV_S / HOP_S)))
+        self.env_hf = WindowRMS(2)
+        self.grind = RunDetector(C.EMG_RATIO, C.GRIND_MIN_DUR, C.GRIND_MERGE_GAP, C.EMG_BASE_WIN_S, C.EMG_BASE_PCT)
         self.snore = SnoreDetector()
+        self.gsnd = RunDetector(C.GSND_RATIO, C.GSND_MIN_DUR, 0.2, C.SNORE_BASE_WIN_S, C.SNORE_BASE_PCT)
+        if seed:
+            if seed.get("aud"):
+                self.snore.pulse.baseline = float(seed["aud"])
+            if seed.get("emg"):
+                self.grind.baseline = float(seed["emg"])
         self.stim = StimController(stimulator)
 
         cap = int(capacity_hours * 3600 / HOP_S)
@@ -211,12 +252,24 @@ class StreamProcessor:
         self.aud_thr = np.full(cap, np.nan, np.float32)
         self.snore_flag = np.zeros(cap, bool)
         self.stim_level = np.zeros(cap, np.int8)
+        # v2: 소리 크기(dB, 대략값), 비정상 노이즈, 이갈이 소리 후보
+        self.aud_db = np.full(cap, np.nan, np.float32)        # 코골이 대역 소리 크기 (dB)
+        self.aud_thr_db = np.full(cap, np.nan, np.float32)    # 코골이 '소리 있음' 기준 (dB)
+        self.wide_db = np.full(cap, np.nan, np.float32)       # 전체 대역 소리 크기 (dB): 소음 판정용
+        self.noise_flag = np.zeros(cap, bool)                 # 소리 비정상 소음
+        self.emg_art = np.zeros(cap, bool)                    # 턱 EMG 비정상 노이즈
+        self.gsnd_flag = np.zeros(cap, bool)                  # 이갈이 소리 후보
         self.stage_t, self.stage_v = [], []        # 에폭 시작 시각(초), 단계
         self.stage_artifact = []                   # True = 근전도가 많아 판정 불가(직전 단계 유지)
         self._eeg_chunks, self._eeg_n, self._epoch_i = [], 0, 0
         self.grind_events, self.snore_episodes = [], []
         self.grind_onsets = []                     # (확정 시각, 시작 시각): 이갈이가 '지금' 확정된 순간 (자극 요청 판단용)
+        self.grind_snd = []                        # grind_events 와 같은 순서: 이갈이 소리 동반 여부
+        self.noise_events = []                     # (시작, 끝, '소리'|'턱 EMG', 최대값): 비정상 노이즈 구간
         self._g_start = self._s_start = 0.0
+        self._g_bad = False                        # 지금 이갈이 후보가 노이즈와 겹침
+        self._last_art = -1e9
+        self._nz = {"소리": None, "턱 EMG": None}  # 진행 중인 노이즈 구간 [시작, 마지막, 최대]
 
     @property
     def now(self):
@@ -230,6 +283,8 @@ class StreamProcessor:
         eeg = self.f_eeg(emg2[:, 0])
         emg = self.f_notch(self.f_emg(emg2[:, 1]))
         aud = self.f_aud(audio)
+        wide = self.f_wide(audio)
+        hf = self.f_hf(audio)
         self._eeg_chunks.append(eeg)
         self._eeg_n += len(eeg)
 
@@ -237,31 +292,75 @@ class StreamProcessor:
         peak = eh[np.arange(K), np.abs(eh).argmax(axis=1)]       # 부호 있는 최대값 -> 위아래로 흔들리는 파형
         env_e = self.env_emg((eh ** 2).mean(axis=1))
         env_a = self.env_aud((aud.reshape(K, AUD_HOP) ** 2).mean(axis=1))
+        env_h = self.env_hf((hf.reshape(K, AUD_HOP) ** 2).mean(axis=1))
+        wide_ms = (wide.reshape(K, AUD_HOP) ** 2).mean(axis=1)
+        clip = (np.abs(audio.reshape(K, AUD_HOP)) >= 32760 / 32768).any(axis=1)   # int16 끝에 닿음
         for k in range(K):
-            self._step(peak[k], env_e[k], env_a[k])
+            self._step(peak[k], env_e[k], env_a[k], wide_ms[k], clip[k], env_h[k])
         self._epochs()
 
-    def _step(self, peak, env_e, env_a):
+    def _noise_track(self, kind, on, t, val):
+        """비정상 노이즈 구간 묶기: 1초 안에 다시 나오면 같은 구간."""
+        cur = self._nz[kind]
+        if on:
+            if cur is None:
+                self._nz[kind] = [t, t, val]
+            else:
+                cur[1], cur[2] = t, max(cur[2], val)
+        elif cur is not None and t - cur[1] > 1.0:
+            self.noise_events.append((cur[0], cur[1] + HOP_S, kind, float(cur[2])))
+            self._nz[kind] = None
+
+    def _step(self, peak, env_e, env_a, wide_ms=0.0, clip=False, env_h=0.0):
         i, t = self.n, self.n * HOP_S
-        g_on, g_start, g_end = self.grind.step(t, env_e)
-        if g_start is not None:
-            self.emg_flag[int(round(g_start / HOP_S)):i + 1] = True
+        # --- 비정상 노이즈 (v2) ---
+        art = abs(peak) >= C.EMG_ARTIFACT_UV
+        wdb = db(np.sqrt(wide_ms))
+        snoise = bool(clip) or wdb >= C.SOUND_NOISE_DB
+        self._noise_track("턱 EMG", art, t, abs(float(peak)))
+        self._noise_track("소리", snoise, t, wdb)
+        if art:
+            self._last_art = t
+        # --- 이갈이 (턱 EMG). 노이즈와 겹친 후보는 이갈이로 세지 않는다 ---
+        g_on, g_start, g_end = self.grind.step(t, env_e, skip=art)
         if g_start is not None:
             self._g_start = g_start
-            self.grind_onsets.append((t, g_start))
+            self._g_bad = self._last_art >= g_start - C.EMG_ARTIFACT_GUARD_S
+            if not self._g_bad:
+                self.emg_flag[int(round(g_start / HOP_S)):i + 1] = True
+                self.grind_onsets.append((t, g_start))
+        if g_on and art and not self._g_bad:                  # 진행 중에 노이즈가 섞임 -> 이번 것은 노이즈로 처리
+            self.emg_flag[int(round(self._g_start / HOP_S)):i] = False
+            self._g_bad = True
         if g_end is not None:
-            self.grind_events.append((self._g_start, g_end))
-        s_on, s_retro = self.snore.step(t, env_a)
+            if not self._g_bad:
+                a = max(0, int((self._g_start - C.GRIND_SND_WINDOW_S) / HOP_S))
+                self.grind_events.append((self._g_start, g_end))
+                self.grind_snd.append(bool(self.gsnd_flag[a:i].any()))
+            self._g_bad = False
+        # --- 코골이 (소리). 비정상 소음 구간은 판정에서 뺀다 ---
+        s_on, s_retro = self.snore.step(t, env_a, skip=snoise)
         if s_retro is not None:
             self.snore_flag[int(round(s_retro / HOP_S)):i + 1] = True
             self._s_start = s_retro
         if i > 0 and self.snore_flag[i - 1] and not s_on:
             self.snore_episodes.append((self._s_start, t))
+        # --- 이갈이 소리 후보: 고주파가 평소보다 크게 오르고, 그 상승이 저주파(숨/코골이)보다 뚜렷할 때 ---
+        h_on, _, _ = self.gsnd.step(t, env_h, skip=snoise)
+        g_snd = False
+        if h_on and self.gsnd.baseline and self.snore.pulse.baseline:
+            hf_rise = db(env_h) - db(self.gsnd.baseline)
+            lf_rise = db(env_a) - db(self.snore.pulse.baseline)
+            g_snd = hf_rise - lf_rise >= C.GSND_OVER_LF_DB
         self.emg_peak[i], self.emg_env[i], self.emg_thr[i] = peak, env_e, self.grind.thr
-        self.emg_flag[i] = g_on
+        self.emg_flag[i] = g_on and not self._g_bad
+        self.emg_art[i] = art
         self.aud_env[i], self.aud_thr[i] = env_a, self.snore.thr
+        self.aud_db[i], self.aud_thr_db[i], self.wide_db[i] = db(env_a), db(self.snore.thr), wdb
+        self.noise_flag[i] = snoise
+        self.gsnd_flag[i] = g_snd
         self.snore_flag[i] = s_on
-        self.stim_level[i] = self.stim.step(t, g_on)
+        self.stim_level[i] = self.stim.step(t, self.emg_flag[i])
         self.n += 1
 
     def _epochs(self):
