@@ -138,28 +138,42 @@ def add_session(name, src, folder, source):
 
 
 def describe(profile):
-    return "\n".join(f"  - {KEYS[k]}: {profile[k]:.1f}" for k in KEYS if profile.get(k) is not None) or "  (아직 반영된 측정 없음)"
+    txt = "\n".join(f"  - {KEYS[k]}: {profile[k]:.1f}" for k in KEYS if profile.get(k) is not None) or "  (아직 반영된 측정 없음)"
+    cal = profile.get("calib")
+    txt += (f"\n  - 보정: {cal.get('보정시각', '?')} (이갈이 소리 {'끔' if cal.get('gsnd_off') else '켬'}, "
+            f"코골이 기준 x{cal.get('snore_ratio', C.SNORE_PULSE_RATIO):.2f})" if cal else "\n  - 보정: 안 함 (python calibrate.py COM4 --user 이름)")
+    return txt
 
 
 def plot_limits(profile):
-    """프로필에 맞춘 그래프 세로축: (소리 아래 dB, 소리 위 dB, 턱 EMG +-uV). 프로필이 없으면 기본값."""
-    lo, hi = C.SOUND_YLIM_DB
+    """프로필에 맞춘 그래프 세로축: (0, 소리 위 dB, 턱 EMG +-uV). 소리는 '조용할 때 = 0 dB' 기준. 프로필이 없으면 기본값."""
+    hi = C.SOUND_REL_TOP_DB
     emg = C.EMG_YLIM_UV
-    q = profile.get("quiet_db")
-    if q is not None:
-        lo = float(np.clip(q - 15, 10, 60))
-    top = profile.get("snore_db_p95")
-    if top is not None:                      # 코골이 큰 쪽 + 여유. 그 위(소음)는 그래프 밖으로 나가 노이즈로 보이게
-        hi = float(np.clip(top + 15, lo + 30, C.SOUND_YLIM_DB[1]))
-    g, r = profile.get("emg_grind_uv"), profile.get("emg_rest_uv")
+    cal = profile.get("calib") or {}
+    q = cal.get("quiet_db", profile.get("quiet_db"))
+    top = max([v for v in (profile.get("snore_db_p95"), cal.get("snore_db")) if v is not None], default=None)
+    if q is not None and top is not None:    # 코골이 큰 쪽 + 여유. 그 위(소음)는 그래프 밖으로 나가 노이즈로 보이게
+        hi = float(np.clip(top - q + 15, 25, 80))
+    g = max([v for v in (profile.get("emg_grind_uv"), cal.get("emg_clench_uv")) if v is not None], default=None)
+    r = cal.get("emg_rest_uv", profile.get("emg_rest_uv"))
     if g is not None or r is not None:
         emg = float(np.clip(max(2.0 * (g or 0), 6.0 * (r or 0)), 300, C.EMG_YLIM_UV))
-    return lo, hi, emg
+    return 0.0, hi, emg
+
+
+def set_calib(name, calib):
+    """calibrate.py 결과를 프로필에 저장 (보정은 할 때마다 새 값으로 바꾼다: 같은 사람이라도 전극/마이크 위치가 바뀌므로)."""
+    name = clean_name(name)
+    prof, n = get_user(name)
+    prof["calib"] = dict(calib, 보정시각=time.strftime("%Y-%m-%d %H:%M:%S"))
+    with _connect() as db:
+        db.execute("UPDATE users SET profile=? WHERE name=?", (json.dumps(prof, ensure_ascii=False), name))
 
 
 def seed_levels(profile):
     """감지 시작 기준선 (선형 값). 없으면 None."""
-    q, r = profile.get("quiet_db"), profile.get("emg_rest_uv")
+    cal = profile.get("calib") or {}
+    q, r = cal.get("quiet_db", profile.get("quiet_db")), cal.get("emg_rest_uv", profile.get("emg_rest_uv"))
     return dict(aud=None if q is None else 10 ** ((q - C.DB_OFFSET) / 20),
                 emg=None if r is None else r / 3.0)     # |피크| 중앙값 -> 포락선(RMS) 대략값
 

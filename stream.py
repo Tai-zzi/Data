@@ -218,9 +218,10 @@ def classify_epoch(x, fs, low_only=False):
 
 
 class StreamProcessor:
-    def __init__(self, stimulator=None, capacity_hours=10, seed=None):
+    def __init__(self, stimulator=None, capacity_hours=10, seed=None, calib=None):
         """seed: 사용자 프로필의 평소 값 {'aud': 소리 포락선, 'emg': 턱 EMG 포락선} (user_store.seed_levels).
-        있으면 처음 10초 학습을 기다리지 않고 그 값으로 감지를 시작하고, 이후에는 실제 값으로 바로 갱신된다."""
+        있으면 처음 10초 학습을 기다리지 않고 그 값으로 감지를 시작하고, 이후에는 실제 값으로 바로 갱신된다.
+        calib: calibrate.py 로 그 사람에게서 배운 기준 (user_store 의 profile['calib']). 없으면 config.py 기본값."""
         fs, afs = C.EMG_FS, C.AUDIO_FS
         self.f_eeg = CausalFilter(butter(2, C.EEG_BAND, "bandpass", fs=fs, output="sos"))
         band = C.EMG_BAND_SHARED if C.SINGLE_CHANNEL else C.EMG_BAND     # 한 채널 공유면 뇌파 대역과 겹치지 않게
@@ -240,6 +241,28 @@ class StreamProcessor:
                 self.snore.pulse.baseline = float(seed["aud"])
             if seed.get("emg"):
                 self.grind.baseline = float(seed["emg"])
+        # 판정 기준 (보정값이 있으면 그 사람 것으로 바꿈)
+        self.emg_art_uv = C.EMG_ARTIFACT_UV
+        self.gsnd_over = C.GSND_OVER_LF_DB
+        self.gsnd_on = True
+        self.sound_ref = None                      # 소리 그래프의 0 dB = 조용할 때 크기 (dB). 처음 10초 학습 or 보정값
+        self.calib = dict(calib or {})
+        c = self.calib
+        if c.get("snore_ratio"):
+            self.snore.pulse.ratio = float(c["snore_ratio"])
+        if c.get("emg_ratio"):
+            self.grind.ratio = float(c["emg_ratio"])
+        if c.get("emg_art_uv"):
+            self.emg_art_uv = float(c["emg_art_uv"])
+        if c.get("gsnd_ratio"):
+            self.gsnd.ratio = float(c["gsnd_ratio"])
+        if c.get("gsnd_over_db") is not None:
+            self.gsnd_over = float(c["gsnd_over_db"])
+        if c.get("gsnd_off"):
+            self.gsnd_on = False                   # 보정 때 이 가는 소리가 마이크에 잘 안 잡힘 -> 소리 후보 끔
+        if c.get("quiet_db") is not None:
+            self.sound_ref = float(c["quiet_db"])
+        self._jaw_t = -1e9                         # 턱 근육이 평소보다 움직인 마지막 시각
         self.stim = StimController(stimulator)
 
         cap = int(capacity_hours * 3600 / HOP_S)
@@ -259,6 +282,7 @@ class StreamProcessor:
         self.noise_flag = np.zeros(cap, bool)                 # 소리 비정상 소음
         self.emg_art = np.zeros(cap, bool)                    # 턱 EMG 비정상 노이즈
         self.gsnd_flag = np.zeros(cap, bool)                  # 이갈이 소리 후보
+        self.hf_db = np.full(cap, np.nan, np.float32)         # 고주파(이 가는 소리 대역) 크기 dB: 보정에 씀
         self.stage_t, self.stage_v = [], []        # 에폭 시작 시각(초), 단계
         self.stage_artifact = []                   # True = 근전도가 많아 판정 불가(직전 단계 유지)
         self._eeg_chunks, self._eeg_n, self._epoch_i = [], 0, 0
@@ -314,7 +338,7 @@ class StreamProcessor:
     def _step(self, peak, env_e, env_a, wide_ms=0.0, clip=False, env_h=0.0):
         i, t = self.n, self.n * HOP_S
         # --- 비정상 노이즈 (v2) ---
-        art = abs(peak) >= C.EMG_ARTIFACT_UV
+        art = abs(peak) >= self.emg_art_uv
         wdb = db(np.sqrt(wide_ms))
         snoise = bool(clip) or wdb >= C.SOUND_NOISE_DB
         self._noise_track("턱 EMG", art, t, abs(float(peak)))
@@ -347,11 +371,17 @@ class StreamProcessor:
             self.snore_episodes.append((self._s_start, t))
         # --- 이갈이 소리 후보: 고주파가 평소보다 크게 오르고, 그 상승이 저주파(숨/코골이)보다 뚜렷할 때 ---
         h_on, _, _ = self.gsnd.step(t, env_h, skip=snoise)
+        if self.grind.baseline and env_e > self.grind.baseline * C.GSND_JAW_RATIO and not art:
+            self._jaw_t = t
         g_snd = False
-        if h_on and self.gsnd.baseline and self.snore.pulse.baseline:
+        if self.gsnd_on and h_on and self.gsnd.baseline and self.snore.pulse.baseline \
+                and t - self._jaw_t <= C.GSND_JAW_WINDOW_S:              # (v3) 턱이 실제로 움직일 때만
             hf_rise = db(env_h) - db(self.gsnd.baseline)
             lf_rise = db(env_a) - db(self.snore.pulse.baseline)
-            g_snd = hf_rise - lf_rise >= C.GSND_OVER_LF_DB
+            g_snd = hf_rise - lf_rise >= self.gsnd_over
+        if self.sound_ref is None and self.snore.pulse.baseline:      # 처음 10초 학습이 끝난 순간의 조용한 크기 = 0 dB
+            self.sound_ref = db(self.snore.pulse.baseline)
+        self.hf_db[i] = db(env_h)
         self.emg_peak[i], self.emg_env[i], self.emg_thr[i] = peak, env_e, self.grind.thr
         self.emg_flag[i] = g_on and not self._g_bad
         self.emg_art[i] = art

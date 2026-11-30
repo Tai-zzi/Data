@@ -112,6 +112,9 @@ class LiveSource:
     def fb_snd(self):
         return list(self.st.marker.marks) if (self.st.marker and self.st.beep_mode) else []
 
+    def sound_ref(self):
+        return self.proc.sound_ref
+
     def snore_minutes(self):
         p = self.proc
         tot = float(p.snore_flag[:p.n].sum())
@@ -159,6 +162,18 @@ class CsvSource:
                 self._stages[0].append(e * C.EPOCH_S)
                 self._stages[1].append(int(st[i]))
         self._ev = self._events()
+        self._ref = None
+        rp = os.path.join(folder, "sound_ref.json")
+        if os.path.exists(rp):
+            import json
+            with open(rp, encoding="utf-8") as f:
+                self._ref = json.load(f).get("quiet_db")
+        if self._ref is None:                               # 예전 기록: 조용한 쪽(하위 10%)을 0 dB로
+            v = self._a["aud_db"][np.isfinite(self._a["aud_db"]) & ~self._a["noise_flag"]]
+            self._ref = float(np.percentile(v, 10)) if len(v) else None
+
+    def sound_ref(self):
+        return self._ref
 
     def _events(self):
         ev = dict(grind=[], noise=[], apnea=[], led=[], snd=[], pause=[])
@@ -277,6 +292,11 @@ class TimelineWriter:
         self.cw.writerows(rows)
         self.f.flush()
         self.w = i1
+        if p.sound_ref is not None:                            # 소리 그래프 0 dB 기준 (CSV 다시 보기에서 같은 기준)
+            import json
+            with open(os.path.join(os.path.dirname(self.f.name), "sound_ref.json"), "w", encoding="utf-8") as f:
+                json.dump(dict(quiet_db=round(float(p.sound_ref), 2), 설명="소리 그래프의 0 dB = 조용할 때 크기(대략 dB)"),
+                          f, ensure_ascii=False)
 
     def close(self):
         self.f.close()
@@ -284,11 +304,12 @@ class TimelineWriter:
 
 # ------------------------------------------------------------------ 그리기
 class Plotter:
-    """live=True: 실시간 창 (버튼 + 부드러운 갱신). limits=(소리 아래 dB, 소리 위 dB, 턱 EMG +-uV): 사용자 맞춤 세로축."""
+    """live=True: 실시간 창 (버튼 + 부드러운 갱신). limits=(0, 소리 위 dB(조용할 때 = 0 기준), 턱 EMG +-uV): 사용자 맞춤 세로축."""
     def __init__(self, fig, led=False, beep=False, live=False, limits=None, on_pause=None, on_stop=None, user=""):
         import matplotlib.dates as mdates
         self.fig, self.led, self.beep, self.fb, self.live = fig, led, beep, (led or beep), live
-        self.snd_lo, self.snd_hi, self.emg_hi = limits or (C.SOUND_YLIM_DB[0], C.SOUND_YLIM_DB[1], C.EMG_YLIM_UV)
+        self.snd_lo, self.snd_hi, self.emg_hi = limits or (0.0, C.SOUND_REL_TOP_DB, C.EMG_YLIM_UV)
+        self.ref = None                                        # 소리 0 dB 기준 (조용할 때 크기)
         self.follow, self._busy, self._tables, self._sig = True, False, {}, {}
         self.win0, self._xlim = None, None
         self._bg, self._anim_on, self._last_full = None, False, 0.0
@@ -313,14 +334,14 @@ class Plotter:
         a0.set_ylim(-self.emg_hi, self.emg_hi)
         a0.set_ylabel("µV")
         tag = f" [{user} 맞춤 범위]" if (user and limits) else ""
-        a1.set_title(f"② 소리 크기(dB, 대략값){tag}: 코골이 = 빨강 / 주황 막대 = 이갈이 소리 후보 / 보라 ▲ = 비정상 소음"
+        a1.set_title(f"② 소리 크기 (조용할 때 = 0 dB){tag}: 코골이 = 빨강 / 주황 막대 = 이갈이 소리(턱 움직임 동반) / 보라 ▲ = 비정상 소음"
                      " / 주황 음영 = 무호흡 의심(비진단)", loc="left", fontsize=10)
         self.aud, = a1.plot([], [], color="tab:blue", lw=0.8)
         self.aud_hot, = a1.plot([], [], color="tab:red", lw=1.3)
         self.aud_thr, = a1.plot([], [], "r--", lw=0.7, alpha=0.5)
         self.gsnd, = a1.plot([], [], ls="none", marker="|", ms=14, mew=2, color="darkorange")
         self.noise, = a1.plot([], [], ls="none", marker="^", ms=7, color="purple", clip_on=False)
-        a1.axhline(C.SOUND_NOISE_DB, color="purple", ls="--", lw=0.7, alpha=0.6)
+        self.noise_line = a1.axhline(np.nan, color="purple", ls="--", lw=0.7, alpha=0.6)
         a1.set_ylim(self.snd_lo, self.snd_hi)
         a1.set_ylabel("dB")
         a2.set_title("③ 수면 상태 (이어클립 뇌파로 30초마다 추정, 의료 판독 아님)", loc="left", fontsize=10)
@@ -441,6 +462,7 @@ class Plotter:
         D["grind"], D["noise"], D["apnea"] = src.grind_rows(), src.noise_rows(), src.apnea()
         D["led"], D["snd"] = src.fb_led(), src.fb_snd()
         D["snore_min"], D["warn"] = src.snore_minutes(), src.emg_warn()
+        D["ref"] = src.sound_ref()
         return D
 
     def _changed(self, key, sig):
@@ -462,12 +484,20 @@ class Plotter:
         self.emg_hot.set_data(x, np.where(D["emg_flag"], pk, np.nan))
         self.emg_art.set_data(x[D["emg_art"]], np.sign(pk[D["emg_art"]]) * lim)
         top = self.snd_hi - 0.5
-        adb = np.clip(D["aud_db"], self.snd_lo, top)
+        ref = D["ref"]
+        if ref is not None and self._changed("ref", round(ref, 1)):   # 0 dB 기준이 정해짐 -> 소음 기준선 위치
+            self.ref = ref
+            self.noise_line.set_ydata([C.SOUND_NOISE_DB - ref] * 2)
+            heavy = True
+        r = ref if ref is not None else np.nan                         # 처음 10초(기준 학습 전)는 소리 선을 그리지 않음
+        adb = np.clip(D["aud_db"] - r, self.snd_lo, top)
         self.aud.set_data(x, adb)
         self.aud_hot.set_data(x, np.where(D["snore_flag"], adb, np.nan))
-        self.aud_thr.set_data(x, D["aud_thr_db"])
-        self.gsnd.set_data(x[D["gsnd_flag"]], np.full(int(D["gsnd_flag"].sum()), self.snd_lo + 0.12 * (self.snd_hi - self.snd_lo)))
-        self.noise.set_data(x[D["noise_flag"]], np.clip(D["wide_db"][D["noise_flag"]], None, top))
+        self.aud_thr.set_data(x, D["aud_thr_db"] - r)
+        gf = D["gsnd_flag"]
+        on = gf & ~np.concatenate(([False], gf[:-1]))                 # 이갈이 소리는 한 번에 표시 하나 (구간 시작)
+        self.gsnd.set_data(x[on], np.full(int(on.sum()), self.snd_lo + 0.1 * (self.snd_hi - self.snd_lo)))
+        self.noise.set_data(x[D["noise_flag"]], np.clip(D["wide_db"][D["noise_flag"]] - r, None, top))
         st_t, st_v = D["stages"]
         if self._changed("hyp", len(st_t)) and st_t:
             self.hyp.set_data(X(list(st_t) + [st_t[-1] + C.EPOCH_S]), list(st_v) + [st_v[-1]])
@@ -535,7 +565,8 @@ class Plotter:
         heavy |= self._table(self.ax_n, "noise", f"비정상 노이즈 (총 {len(D['noise'])}건, 최근 {TABLE_ROWS}개)",
                              ["시각", "경과(분)", "종류", "최대", "길이"],
                              [[kst(D["t0"] + s).strftime("%H:%M:%S"), f"{s / 60:.1f}", k,
-                               f"{v:.0f} dB" if k == "소리" else f"{v:.0f} µV", "진행 중" if e is None else f"{e - s:.1f}초"]
+                               (f"{v - D['ref']:.0f} dB" if D["ref"] is not None else f"{v:.0f} dB") if k == "소리" else f"{v:.0f} µV",
+                               "진행 중" if e is None else f"{e - s:.1f}초"]
                               for s, e, k, v in D["noise"][-TABLE_ROWS:]])
         if D["full"] or self.follow:
             xl = (X(D["x0"]), X(max(D["x1"], D["x0"] + 1)))

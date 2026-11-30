@@ -370,7 +370,7 @@ def main():
         print("[설정] 자극: 실제 출력 없음. 이갈이 확정 시 안전 조건을 통과하면 '자극 요청 마커'만 기록 (stim_requests.csv)")
     if user:
         print(f"[사용자] {user}: 예전 측정 {n_prev}회 반영된 프로필" + (" (처음 측정: 기본값으로 시작)" if not n_prev else ""))
-        if n_prev:
+        if n_prev or profile.get("calib"):
             print(user_store.describe(profile))
             lo, hi, e = user_store.plot_limits(profile)
             print(f"  -> 그래프 세로축: 소리 {lo:.0f}~{hi:.0f} dB, 턱 EMG +-{e:.0f} uV / 감지 기준선을 이 사람의 평소 값으로 시작")
@@ -392,7 +392,8 @@ def main():
     else:
         link = SerialLink(args.port, args.baud)
     src = SerialSource(link, logger)
-    proc = StreamProcessor(capacity_hours=args.hours, seed=user_store.seed_levels(profile) if n_prev else None)
+    proc = StreamProcessor(capacity_hours=args.hours, seed=user_store.seed_levels(profile) if (n_prev or profile.get("calib")) else None,
+                           calib=profile.get("calib"))
     proc.stim.t_ready = 1e18                                      # stream.py의 자극 제어(StimController)는 꺼 둠
     beeper = None
     marker = None
@@ -562,7 +563,7 @@ def main():
                 plt.close(fig)
 
             pl = viz.Plotter(fig, args.led, args.beep, live=True, user=user or "",
-                             limits=user_store.plot_limits(profile) if n_prev else None,
+                             limits=user_store.plot_limits(profile) if (n_prev or profile.get("calib")) else None,
                              on_pause=on_pause, on_stop=on_stop)
 
             def update():

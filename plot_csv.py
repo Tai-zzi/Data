@@ -22,6 +22,7 @@ import wave
 
 import numpy as np
 
+import user_store
 import viz
 
 
@@ -40,7 +41,7 @@ def start_time_of(session_dir):
         return os.path.getmtime(os.path.join(session_dir, "emg.npy"))
 
 
-def replay(session_dir, out):
+def replay(session_dir, out, calib=None):
     """원본 신호를 지금 판정 기준(stream.py, config.py)으로 다시 처리해서 timeline.csv / events.csv / summary 를 만든다."""
     import collect
     from stream import StreamProcessor
@@ -56,7 +57,7 @@ def replay(session_dir, out):
         raise SystemExit(f"오디오 샘플링 {afs} Hz 가 config.AUDIO_FS({C.AUDIO_FS})와 다릅니다.")
     sec = min(len(emg) // C.EMG_FS, len(aud) // C.AUDIO_FS)
     print(f"[다시 분석] {session_dir}\n  길이 {viz.hms(sec)} -> {out}")
-    proc = StreamProcessor(capacity_hours=sec / 3600 + 0.1)
+    proc = StreamProcessor(capacity_hours=sec / 3600 + 0.1, calib=calib)
     st = collect.Stats(out, verbose=False)
     st.t0 = start_time_of(session_dir)
     tl = viz.TimelineWriter(os.path.join(out, "timeline.csv"), proc)
@@ -99,7 +100,10 @@ def main():
             ses = find_session(folder)
             if not ses:
                 raise SystemExit("timeline.csv 도 원본(session 폴더의 emg.npy + audio.wav)도 없습니다.")
-            replay(ses, rp)
+            calib = user_store.get_user(args.user)[0].get("calib") if args.user else None
+            if calib:
+                print(f"[사용자] {args.user} 보정값으로 다시 분석합니다.")
+            replay(ses, rp, calib)
             folder = rp
 
     import matplotlib
@@ -121,7 +125,7 @@ def main():
         if ok:
             print(f"[사용자] {user_store.add_session(user, src, folder, 'CSV')[1]}")
         prof, n = user_store.get_user(user)
-        if n:
+        if n or prof.get("calib"):
             limits = user_store.plot_limits(prof)
             print(f"[사용자] {user} 맞춤 그래프 (반영된 측정 {n}회): 소리 {limits[0]:.0f}~{limits[1]:.0f} dB, 턱 EMG +-{limits[2]:.0f} uV")
     led, snd = bool(src.fb_led()), bool(src.fb_snd())
