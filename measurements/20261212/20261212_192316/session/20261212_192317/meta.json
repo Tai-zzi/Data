@@ -1,0 +1,11 @@
+{
+  "source": "serial",
+  "tool": "collect",
+  "emg_fs": 1000,
+  "audio_fs": 16000,
+  "start_wall": "2026-12-12 19:23:17",
+  "n_emg_samples": 16807650,
+  "n_audio_samples": 268922400,
+  "duration_s": 16807.65,
+  "note": "2026-12-13 비정상 종료 후 원본에서 수동 변환 (raw 파일 보존)"
+}

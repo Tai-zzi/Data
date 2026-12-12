@@ -101,7 +101,7 @@ class LiveSource:
         for kind, cur in self.proc._nz.items():
             if cur is not None and not self.st.in_pause(cur[0]):
                 rows.append((cur[0], None, kind, float(cur[2])))       # 진행 중
-        return sorted(rows)
+        return sorted(rows, key=lambda r: r[0])                         # 시작 시각으로만 정렬 (진행 중 행의 None 끝과 비교하지 않도록)
 
     def apnea(self):
         return list(self.st.apnea)
