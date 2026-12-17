@@ -120,6 +120,12 @@
 
 모든 가짜 데이터 결과는 코드 동작 확인용이며 수면 중 실제 정확도를 뜻하지 않는다.
 
+## 최종 설계 이미지
+<img width="3024" height="4032" alt="KakaoTalk_20261217_211023318_01" src="https://github.com/user-attachments/assets/b6356b9b-274c-4895-aaba-7eb59c4e4948" /><img width="3024" height="4032" alt="KakaoTalk_20261217_211023318" src="https://github.com/user-attachments/assets/e70fb8bb-408c-48f2-b544-424938a31091" />
+
+
+
+
 ## 빠른 시작
 
 ```
