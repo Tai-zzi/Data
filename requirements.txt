@@ -1,0 +1,5 @@
+numpy
+scipy
+matplotlib
+pyserial
+# koreanize-matplotlib   # 선택: 그래프 한글 글꼴이 깨질 때

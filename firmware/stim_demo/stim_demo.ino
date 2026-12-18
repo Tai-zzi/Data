@@ -11,7 +11,7 @@
 
 // stim_demo : cogoaltis_fw2 (ADS1292R + INMP441 streaming) + DUMMY-RESISTOR pulse output.  ** NO ELECTRODES ON THE OUTPUT **
 //
-// Output circuit = README 배선도 v2 (see docs/images/breadboard_full.png):
+// Output circuit = README 배선도 v2 (see hardware/README.md, hardware/images/breadboard_full.png):
 //   MCP4725 VOUT -> BB3 G/24 -> TL072 Howland current source (R1 R3 R4 10k, R2 11k, Rs 1k) -> Rf -> J/44
 //   J/44-J/48 = lead-wire position: DUMMY resistor 1k for now.   target current = VOUT x 1.1 mA/V
 //   GPIO14 <- MCP4725 VOUT (monitor)
