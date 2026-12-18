@@ -42,7 +42,7 @@
 ## 🛠 시스템 구성
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Device["착용 장치 (빵판 시제품)"]
         E["이어클립·패치 전극<br/>(뇌파 + 턱 근전도)"] --> AFE["CJMCU-1292<br/>ADS1292R AFE"]
         M["INMP441<br/>I²S 마이크"] --> MCU
