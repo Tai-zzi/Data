@@ -1,0 +1,26 @@
+[시작] 2026-12-05 05:07:24  저장 폴더: C:\CoGoalTis_github\collections\20261205_050724
+[설정] 턱 EMG 열=0, EEG 열=0 (한 채널 공유: 이어클립 + 패치), 포트=COM4, baud=921600
+[설정] 피드백: 이갈이 확정 + 안전 조건 통과 시 빵판 LED 깜빡임(전기 자극 표현) + 노트북 소리(청각 자극 표현). 몸에 전기 자극 없음. 코골이는 측정·기록만
+[사용자] 박시영: 예전 측정 0회 반영된 프로필 (처음 측정: 기본값으로 시작)
+[안내] 처음 10초는 조용히 계세요 (평소 잡음 학습). 전극을 몸에 붙이기 전에 아이솔레이터와 노트북 배터리를 확인했나요?
+[보드] COGOALTIS-FW3 led_pin=10 led_count=0 ads_restarts=0 stim=none
+[00:00:15] 비정상 노이즈(소리) 0.1초 최대 99 dB
+[00:00:23] 이갈이 확정, 보류: 시작 유예 20분
+[00:00:24] 비정상 노이즈(소리) 0.6초 최대 97 dB
+[00:00:24] 이갈이(턱 EMG) 1.7초 이갈이 소리 동반 O(소리 후보, 미검증)
+[00:00:28] 비정상 노이즈(소리) 0.1초 최대 95 dB
+[00:00:44] 일시정지: 감지·피드백을 멈춥니다 (데이터 수신은 시간축 유지를 위해 계속)
+[00:00:44] 일시정지 0.0초 사용자가 [멈춤] 버튼을 누른 구간: 감지·피드백 안 함
+[00:00:43] 비정상 노이즈(소리) 2.8초 최대 101 dB (측정 종료 시 진행 중)
+Traceback (most recent call last):
+  File "C:\CoGoalTis_github\collect.py", line 654, in <module>
+    main()
+  File "C:\CoGoalTis_github\collect.py", line 608, in main
+    save_final_png(os.path.join(out, "screen_final.png"), live, args.led, args.beep,
+  File "C:\CoGoalTis_github\collect.py", line 272, in save_final_png
+    pl.draw(pl.gather(source, full=True), title)
+  File "C:\CoGoalTis_github\viz.py", line 462, in gather
+    D["grind"], D["noise"], D["apnea"] = src.grind_rows(), src.noise_rows(), src.apnea()
+  File "C:\CoGoalTis_github\viz.py", line 104, in noise_rows
+    return sorted(rows)
+TypeError: '<' not supported between instances of 'NoneType' and 'float'
