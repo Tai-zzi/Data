@@ -1,0 +1,7 @@
+{
+  "source": "serial",
+  "tool": "collect",
+  "emg_fs": 1000,
+  "audio_fs": 16000,
+  "start_wall": "2026-12-06 05:09:52"
+}
