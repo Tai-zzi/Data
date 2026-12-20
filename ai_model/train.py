@@ -37,6 +37,8 @@ def main():
     ap.add_argument("--demo", action="store_true", help="data 폴더에 예시 데이터를 만들고 실행")
     ap.add_argument("--models", default="rule,rf,cnn")
     ap.add_argument("--aug", type=int, default=2, help="녹음 하나당 증강본 개수")
+    ap.add_argument("--aug-style", default="normal", choices=["normal", "device"],
+                    help="device = 장치 마이크 흉내 증강 (장치 실측 대상이면 권장, --aug 10)")
     ap.add_argument("--cnn-epochs", type=int, default=15)
     ap.add_argument("--no-personal", action="store_true", help="개인 적응 실험 생략")
     a = ap.parse_args()
@@ -67,7 +69,7 @@ def main():
 
     # 2. 전처리 + 특징
     line("2. 전처리 · 특징 추출")
-    ws = build(clips, n_aug=a.aug, with_mel="cnn" in kinds)
+    ws = build(clips, n_aug=a.aug, with_mel="cnn" in kinds, aug_style=a.aug_style)
     n0 = int((ws.aug == 0).sum())
     print(f"1초 창 {n0}개 (원본)  +  증강 {len(ws.y) - n0}개   ·   코골이 비율 {ws.y[ws.aug == 0].mean() * 100:.0f}%")
     print(f"특징 {ws.F.shape[1]}개" + (f"  ·  멜 스펙트로그램 {ws.M.shape[1]}×{ws.M.shape[2]}" if len(ws.M) else ""))

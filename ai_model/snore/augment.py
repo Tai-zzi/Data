@@ -39,6 +39,20 @@ def shift(x, rng):
     return np.roll(x, rng.integers(0, len(x)))
 
 
+def device_like(x, rng, gmax=25.0):
+    """장치 마이크(INMP441, 가까운 거리) 흉내: 1 kHz 위 강조 + 쉬익 잡음 + 전원 웅웅 + 약한 클리핑.
+    11/26 실측에서 장치 코골이는 1–4 kHz까지 밝게 퍼져 Kaggle 코골이(저음 위주)와 달랐음.
+    코골이·비코골이에 똑같이 적용 → '밝으면 코골이'를 배우지 않음"""
+    from scipy import signal
+    sos = signal.butter(2, 1000, "highpass", fs=16000, output="sos")
+    y = x + rng.uniform(1, gmax) * signal.sosfilt(sos, x)
+    y = y / (np.abs(y).max() + 1e-9) * rng.uniform(0.3, 1.0)
+    y = y + rng.normal(0, np.std(y) * 10 ** (-rng.uniform(15, 35) / 20), len(y))
+    t = np.arange(len(y)) / 16000
+    y = y + np.std(y) * rng.uniform(0, 0.3) * np.sin(2 * np.pi * 60 * t)
+    return np.clip(y * rng.uniform(1.0, 1.6), -1, 1).astype(np.float32)
+
+
 def augment_recording(x, rng):
     """녹음 단위 증강 (창으로 자르기 전에 적용)"""
     y = x.copy()

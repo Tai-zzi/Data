@@ -15,7 +15,7 @@ from snore.config import PROB_THR, is_snore
 from snore.dataio import load_wav, read_audacity_labels
 from snore.evaluate import scores
 from snore.models import I_PEAK, CNNModel, ForestModel, RuleModel
-from snore.pipeline import SOUND_MIN_DB, windows_from_audio
+from snore.pipeline import SOUND_MIN_DB, guard_zero, windows_from_audio
 from snore.postprocess import StreamDetector, TriggerController, episodes, smooth, to_events
 from snore.measure import print_metrics, snore_metrics
 from snore.multiclass import segments, time_by_label
@@ -49,6 +49,7 @@ def main():
     m = load_model(a.model, a.models_dir)
     F, M, t, floor = windows_from_audio(x, with_mel=a.model == "cnn")
     prob = m.predict_proba(F, M.astype(np.float32) if len(M) else M)
+    prob = guard_zero(prob, x, t)          # 0값(잡음 게이트) 창은 판단 불가
     print(f"녹음 {len(x) / 16000:.0f}초 · 창 {len(t)}개 · 바닥소음 {floor:.1f} dBFS · 모델 {a.model}\n")
 
     def hardware_trigger(tt, info):

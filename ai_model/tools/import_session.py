@@ -23,7 +23,26 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from snore.dataio import load_wav, write_audacity_labels  # noqa: E402
 from tools.import_data import norm_label  # noqa: E402
 
-KIND = {"snore": "snore", "코골이": "snore", "brux": None, "bruxism": None, "clench": None, "이갈이": None}
+KIND = {"snore": "snore", "snore_mimic": "snore", "코골이": "snore", "코골이(소리)": "snore",
+        "brux": None, "bruxism": None, "clench": None, "grind": None, "grind_mimic": None, "이갈이": None}
+
+
+def schedule_labels(d):
+    """report_test 형식: 세션 두 단계 위 meta.json 의 시간표(phases, clench_starts) → [(시작, 끝, 종류)]
+    labels_from_schedule.csv 가 빠져 있어도 시간표로 정답을 다시 만든다"""
+    for up in (os.path.dirname(os.path.dirname(d)), os.path.dirname(d)):
+        p = os.path.join(up, "meta.json")
+        if not os.path.exists(p):
+            continue
+        m = json.load(open(p, encoding="utf-8"))
+        if "phases" not in m:
+            continue
+        rows = [(float(s), float(s) + 2.0, "grind_mimic") for s in m.get("clench_starts", [])]
+        for name, a, b, *_ in m["phases"]:
+            if name == "snore":
+                rows.append((float(a), float(b), "snore_mimic"))
+        return rows
+    return []
 
 
 def one(d, subject, data):
@@ -52,18 +71,28 @@ def one(d, subject, data):
         print(f"  소리 {len(x) / 16000:6.1f}초 → {os.path.join(rec, base + '.wav')}")
 
     lp = os.path.join(d, "labels.csv")
+    alt = os.path.join(d, "labels_from_schedule.csv")      # 측정 프로그램 시간표로 만든 정답 (labels.csv 가 비었을 때)
+    if os.path.exists(alt) and (not os.path.exists(lp) or sum(1 for _ in open(lp, encoding="utf-8-sig")) <= 1):
+        lp = alt
+        print("  정답: labels_from_schedule.csv (안내 시간표 기준이라 몇 초 어긋날 수 있음)")
     snore_rows, brux_rows = [], []
-    if os.path.exists(lp):
+    if (not os.path.exists(lp) or sum(1 for _ in open(lp, encoding="utf-8-sig")) <= 1) and schedule_labels(d):
+        print("  정답: 측정 시간표(meta.json phases)로 만듦 (몇 초 어긋날 수 있음)")
+        for a, b, k in schedule_labels(d):
+            (brux_rows if KIND.get(k.lower(), "x") is None else snore_rows).append((a, b, k))
+        lp = ""
+    if lp and os.path.exists(lp):
         import csv
         for r in csv.DictReader(open(lp, encoding="utf-8-sig")):
             k = (r.get("kind") or r.get("label") or "").strip()
             row = (float(r["start_s"]), float(r["end_s"]), k)
             (brux_rows if KIND.get(k.lower(), "x") is None else snore_rows).append(row)
     if snore_rows and x is not None:
-        write_audacity_labels(os.path.join(rec, base + ".txt"), [(s, e, norm_label(k)) for s, e, k in snore_rows])
+        write_audacity_labels(os.path.join(rec, base + ".txt"),
+                              [(s, e, norm_label(KIND.get(k.lower()) or k)) for s, e, k in snore_rows])
         print(f"  소리 라벨 {len(snore_rows)}개 → {base}.txt")
     elif x is not None:
-        print("  ※ 소리 라벨 없음 → 학습에는 안 쓰이고 detect.py 시험용으로만 사용 가능")
+        print("  ※ 소리 라벨 없음 → 학습에는 안 쓰이고 detect.py / live.py 시험용으로만 사용 가능")
 
     emg_d = os.path.join(data, "emg")
     src = os.path.join(d, "emg.npy")
@@ -79,8 +108,9 @@ def one(d, subject, data):
         out = os.path.join(emg_d, f"{base}_emg.npy")
         np.save(out, e.astype(np.float32))
         sat = float(np.mean(np.abs(e) > 2.42 / 6 * 1e6 * 0.98))
-        print(f"  EMG {len(e) / efs:6.1f}초 ({efs} SPS) → {out}   포화 {sat * 100:.1f}%"
-              + ("  ← 전극 접촉 확인 필요" if sat > 0.05 else ""))
+        mad = float(np.median(np.abs(e - np.median(e))))
+        print(f"  EMG {len(e) / efs:6.1f}초 ({efs} SPS) → {out}   포화 {sat * 100:.1f}%  중앙 변동 {mad:.0f} µV"
+              + ("  ← 전극 접촉 확인 필요" if sat > 0.05 or mad > 5000 else ""))
         if brux_rows:
             with open(out.replace(".npy", "_labels.csv"), "w", encoding="utf-8-sig") as f:
                 f.write("start_s,end_s,kind\n" + "".join(f"{s},{e2},{k}\n" for s, e2, k in brux_rows))

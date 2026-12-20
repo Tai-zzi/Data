@@ -1,0 +1,15 @@
+A_labeled_test/report_test_20261116_003235/session/20261116_003236  150.1초  클리핑  0.58%  프로그램   0.0초  우리 2구간  85.0초  겹침   0.0초  → 학습 가능 (정답 있음)
+C_unlabeled_collect/collect_20261111_193055/session/20261111_193055  103.2초  클리핑  1.00%  프로그램   0.0초  우리 1구간  20.5초  겹침   0.0초  → 탐지 시험용 (정답 없음)
+C_unlabeled_collect/collect_20261112_003006/session/20261112_003006  100.9초  클리핑  1.14%  프로그램  31.3초  우리 2구간  50.5초  겹침  31.3초  → 탐지 시험용 (정답 없음)
+C_unlabeled_collect/collect_20261112_012202/session/20261112_012202  113.0초  클리핑  0.26%  프로그램   6.0초  우리 2구간  43.5초  겹침   6.0초  → 탐지 시험용 (정답 없음)
+C_unlabeled_collect/collect_20261114_043338/session/20261114_043339   24.6초  클리핑  9.99%  프로그램   0.0초  우리 1구간  13.5초  겹침   0.0초  → 품질 불량 (클리핑 5% 초과)
+C_unlabeled_collect/collect_20261114_044315/session/20261114_044315  180.0초  클리핑  1.78%  프로그램  13.1초  우리 4구간  79.5초  겹침  13.1초  → 품질 불량 (소리 끊김 20% 초과)
+C_unlabeled_collect/collect_20261114_045112/session/20261114_045112   60.0초  클리핑  0.00%  프로그램  14.6초  우리 1구간  33.5초  겹침  14.0초  → 탐지 시험용 (정답 없음)
+C_unlabeled_collect/collect_20261114_060000/session/20261114_060000   30.0초  클리핑  1.18%  프로그램   0.0초  우리 0구간   0.0초  겹침   0.0초  → 탐지 시험용 (정답 없음)
+C_unlabeled_collect/collect_20261114_060224/session/20261114_060224   30.0초  클리핑  0.42%  프로그램   0.0초  우리 1구간  25.5초  겹침   0.0초  → 탐지 시험용 (정답 없음)
+D_incomplete/collect_20261114_043458/session/20261114_043459 사용 안 함: 너무 짧음 (0.0초)
+E_old_october/old_oct_20261019_042023                        사용 안 함: 소리가 전부 0 (마이크 무음)
+F_synthetic_AI/fake_device_20261015_002810                   사용 안 함: 합성 데이터 (실측 아님)
+F_synthetic_AI/synthetic_ai_generated                        사용 안 함: 합성 데이터 (실측 아님)
+
+저장: example_results_1118/survey.csv, survey.png, suggested_labels/

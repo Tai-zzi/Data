@@ -4,6 +4,7 @@
  → ① 중앙값 필터로 흔들림 제거
  → ② 이어진 코골이 창을 하나의 '소리'로 묶음
  → ③ 소리가 호흡 간격(1.5–10초)으로 3번 이상 반복되면 '코골이 확정'
+      (또는 소리가 끊김 없이 10초 이상 이어지면 '연속형'으로 확정)
  → ④ 트리거 판단 (최소 간격, 시간당 최대 횟수) → on_trigger 호출 + 기록
 
 ①–③ 덕분에 옷 소리나 기침처럼 한 번 나는 소리는 확률이 높아도 '확정'되지 않음
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.ndimage import median_filter
 
-from .config import EPISODE_MIN, HOP_S, INTERVAL, PROB_THR, SMOOTH, TRIGGER_GAP_S, TRIGGER_MAX_H, WIN_S
+from .config import EPISODE_MIN, HOP_S, INTERVAL, PROB_THR, SMOOTH, SUSTAIN_S, TRIGGER_GAP_S, TRIGGER_MAX_H, WIN_S
 
 
 def smooth(prob, k=SMOOTH):
@@ -35,17 +36,22 @@ def to_events(times, flags, prob=None):
 
 
 def episodes(events):
-    """호흡 간격으로 반복되는 소리 묶음 → 코골이 구간 (시작, 끝, 횟수)"""
+    """호흡 간격으로 반복되는 소리 묶음 → 코골이 구간 (시작, 끝, 횟수)
+    끊김 없이 SUSTAIN_S 이상 이어진 소리 하나도 구간으로 인정 (횟수 1)"""
     out, grp = [], []
+
+    def close(g):
+        if len(g) >= EPISODE_MIN or (g and g[-1][1] - g[0][0] >= SUSTAIN_S and
+                                       any(e[1] - e[0] >= SUSTAIN_S for e in g)):
+            out.append((g[0][0], g[-1][1], len(g)))
+
     for e in events:
         if grp and INTERVAL[0] <= e[0] - grp[-1][0] <= INTERVAL[1]:
             grp.append(e)
         else:
-            if len(grp) >= EPISODE_MIN:
-                out.append((grp[0][0], grp[-1][1], len(grp)))
+            close(grp)
             grp = [e]
-    if len(grp) >= EPISODE_MIN:
-        out.append((grp[0][0], grp[-1][1], len(grp)))
+    close(grp)
     return out
 
 
@@ -103,6 +109,16 @@ class StreamDetector:
             self._sound(s, t - HOP_S + WIN_S, max(pk, prob))
         elif on:
             self.in_sound = (self.in_sound[0], max(self.in_sound[1], prob))
+            s0 = self.in_sound[0]
+            if t + WIN_S - s0 >= SUSTAIN_S and not getattr(self, "sustain_fired", False):
+                # 끊김 없이 이어지는 코골이 소리 (숨 틈이 잡음에 묻힌 경우) → 연속형으로 확정
+                self.sustain_fired = True
+                self.ep_peaks = [self.in_sound[1]] * EPISODE_MIN
+                self.ep_fired, self.retry_t = False, None
+                self.p(f"[{_hms(s0)}] 코골이 소리가 {t + WIN_S - s0:.0f}초째 이어짐 (연속형)")
+                self._fire(t + WIN_S, how="연속형")
+        if not on:
+            self.sustain_fired = False
 
     def _sound(self, s, e, pk):
         if self.sounds and INTERVAL[0] <= s - self.sounds[-1][0] <= INTERVAL[1]:
@@ -117,6 +133,9 @@ class StreamDetector:
         self.p(f"[{_hms(s)}] 코골이 후보 소리   길이 {e - s:4.1f}초  확률 {pk:.2f}  (연속 {self.ep_count}회)")
         if self.ep_count < EPISODE_MIN:
             return
+        self._fire(e)
+
+    def _fire(self, e, how=None):
         again = (self.ep_fired and self.repeat_s is not None and self.fire_t is not None
                  and e - self.fire_t >= self.repeat_s)
         retry = not self.ep_fired and (self.retry_t is None or e >= self.retry_t)
@@ -126,7 +145,8 @@ class StreamDetector:
             last = self.ctl.log[-1]
             if ok:
                 self.ep_fired, self.fire_t = True, e
-                self.p(f"[{_hms(e)}] ▶ 코골이 확정 ({self.ep_count}회 반복) → 트리거 #{len(self.ctl._times)}")
+                why = how or f"{self.ep_count}회 반복"
+                self.p(f"[{_hms(e)}] ▶ 코골이 확정 ({why}) → 트리거 #{len(self.ctl._times)}")
             else:
                 self.retry_t = e + 10          # 보류되면 10초 뒤 다시 판단 (기록이 너무 많아지지 않게)
                 if again:

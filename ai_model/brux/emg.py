@@ -4,7 +4,7 @@
 
 [전처리]
   1. 직류 제거
-  2. 노치 60 / 120 / 180 Hz        한국 전원 잡음과 배수
+  2. 노치 60 Hz 와 배수(420 Hz 까지)   한국 전원 잡음 (장치 기록에서 7배수까지 큼)
   3. 대역통과 20–400 Hz           20 Hz 아래 = 움직임·땀·전극 흔들림 (샘플링이 낮으면 상한 자동 조정)
   4. 신호 품질 검사                포화(입력 한계), 값 멈춤, 전원 잡음 비율 → 판단 제외 구간
   5. 포락선                        100 ms RMS, 10 ms 간격 = 근육 활동 '세기'
@@ -31,7 +31,7 @@ import numpy as np
 from scipy import signal
 
 FS = 1000
-NOTCH = (60, 120, 180)
+NOTCH = tuple(60 * k for k in range(1, 8))   # 60 Hz 와 배수 420 Hz 까지 (장치 기록에서 7배수까지 큼)
 BAND = (20, 400)
 ENV_WIN_S = 0.10
 ENV_STEP_S = 0.01
@@ -184,7 +184,8 @@ def indices(eps, bs, hours):
         "버스트 수": len(bs), "시간당 버스트": round(b_h, 1),
         "위상성": kinds["위상성"], "긴장성": kinds["긴장성"], "혼합": kinds["혼합"],
         "에피소드 평균 길이(초)": round(float(np.mean([e[1] - e[0] for e in eps])), 1) if eps else 0.0,
-        "빈도 참고(연구 기준)": "높음" if (ep_h > HIGH_EP_H or b_h > HIGH_BURST_H) else "낮음",
+        "빈도 참고(연구 기준)": ("판단 불가 (1시간 미만 기록)" if hours < 1 else
+                             "높음" if (ep_h > HIGH_EP_H or b_h > HIGH_BURST_H) else "낮음"),
     }
 
 

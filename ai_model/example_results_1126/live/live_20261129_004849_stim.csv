@@ -1,0 +1,11 @@
+﻿t_s,source,level,stopped_within_30s
+1201.5,SNORE,1,False
+1261.5,SNORE,2,False
+1322.0,SNORE,3,False
+3128.5,SNORE,1,False
+3189.5,SNORE,2,False
+3253.0,SNORE,3,False
+5060.5,SNORE,1,False
+5121.0,SNORE,2,False
+5197.0,SNORE,3,True
+7005.5,SNORE,1,True

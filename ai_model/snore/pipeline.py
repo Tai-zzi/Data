@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .augment import augment_recording
+from . import augment as _aug
 from .config import PER_CLIP_FLOOR_PREFIX, is_snore
 from .dataio import load_wav
 from .features import handcrafted, logmel
@@ -52,7 +52,9 @@ QUIET_LABELS = {"quiet", "조용함"}
 SOUND_MIN_DB = 6.0   # 코골이 녹음 안에서 이보다 조용한 창은 '숨 사이 쉬는 구간'이라 학습에서 뺌
 
 
-def build(clips, n_aug=0, with_mel=False, seed=0):
+def build(clips, n_aug=0, with_mel=False, seed=0, aug_style="normal"):
+    """aug_style: normal (담요·잡음·크기) / device (장치 마이크 흉내, _aug.device_like)"""
+    augment_recording = _aug.device_like if aug_style == "device" else _aug.augment_recording
     rng = np.random.default_rng(seed)
     floors, rec_floor = subject_floors(clips)
     cols = {k: [] for k in ("F", "M", "y", "subject", "label", "clip", "t", "aug")}
@@ -85,6 +87,23 @@ def build(clips, n_aug=0, with_mel=False, seed=0):
     cat = lambda v: np.concatenate(v) if v else np.zeros(0)
     return WindowSet(cat(cols["F"]), cat(cols["M"]), cat(cols["y"]), cat(cols["subject"]),
                      cat(cols["label"]), cat(cols["clip"]), cat(cols["t"]), cat(cols["aug"]))
+
+
+def zero_fraction(x, t, sr=16000, win_s=1.0):
+    """창마다 정확히 0인 샘플 비율 (펌웨어 잡음 게이트·전송 끊김 표시)"""
+    w = int(win_s * sr)
+    z = np.r_[0, np.cumsum(np.asarray(x) == 0)]
+    a = np.clip((np.asarray(t) * sr).astype(int), 0, len(x))
+    b = np.clip(a + w, 0, len(x))
+    return (z[b] - z[a]) / np.maximum(b - a, 1)
+
+
+def guard_zero(prob, x, t):
+    """0값이 많은 창은 판단 불가 → 확률 0 (11/26: 잘린 잡음을 코골이로 착각하던 문제)"""
+    from .config import ZERO_GUARD
+    p = np.array(prob, dtype=float)
+    p[zero_fraction(x, t) > ZERO_GUARD] = 0.0
+    return p
 
 
 def windows_from_audio(x, floor_db=None, with_mel=False):
